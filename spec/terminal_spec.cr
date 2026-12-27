@@ -1,0 +1,332 @@
+require "./spec_helper"
+
+# Keys come from the controlling terminal, and suspending stops a whole process group. So these specs run their own
+# binary again on a pty: with `VARIABLE` set it is one of the programs below instead of the specs.
+private module App
+  VARIABLE = "TUIUTIL_SPEC_APP"
+
+  # Draws on STDERR, the pty, and reports what it receives on STDOUT, a pipe.
+  class Model < TUIUtil::Model
+    def init : TUIUtil::Cmd?
+    end
+
+    def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+      App.report(msg)
+      return unless msg.is_a?(TUIUtil::KeyMsg)
+      case msg.key.to_s
+      when "q" then TUIUtil::QUIT
+      when "z" then TUIUtil::SUSPEND
+      end
+    end
+
+    def view : String
+      "drawn"
+    end
+  end
+
+  def self.report(line : String) : Nil
+    STDOUT.puts line
+    STDOUT.flush
+  end
+
+  def self.report(msg : TUIUtil::Msg) : Nil
+    case msg
+    when TUIUtil::FocusMsg  then report("focus #{msg.focused?}")
+    when TUIUtil::KeyMsg    then report("key #{msg.key}")
+    when TUIUtil::ResizeMsg then report("resize")
+    end
+  end
+
+  def self.run(name : String) : Nil
+    case name
+    when "plain" then TUIUtil::Program.new(Model.new).run
+    when "focus" then TUIUtil::Program.new(Model.new, focus: true).run
+    when "typed"
+      report("ready")
+      until TUIUtil::Term.pending(STDIN) > 0
+        sleep 2.milliseconds
+      end
+      TUIUtil::Program.new(Model.new).run
+    when "session"
+      TUIUtil::Session.open(STDERR) do |session|
+        report("open")
+        session.each_message do |msg|
+          report(msg)
+          session.stop if msg.is_a?(TUIUtil::KeyMsg) && msg.key.to_s == "q"
+        end
+      end
+    when "raise"
+      begin
+        TUIUtil::Session.open(STDERR) do |session|
+          report("open")
+          session.each_message { raise "broken" }
+        end
+      rescue ex
+        report("raised #{ex.message}")
+      end
+    else
+      raise "no program #{name}"
+    end
+  end
+end
+
+if name = ENV[App::VARIABLE]?
+  begin
+    App.report("pid #{Process.pid}")
+    App.run(name)
+    App.report("done")
+    # The terminal hangs up when its first process ends, so stay until the spec has looked at it.
+    STDIN.gets
+  rescue ex
+    App.report("failed: #{ex.inspect_with_backtrace}")
+    Process.exit(1)
+  end
+  Process.exit(0)
+end
+
+# One of the programs above, running on a pty of its own.
+private class Screen
+  # Runs the program as a job, and brings it back whenever it is stopped and a line is typed. A loop would not do:
+  # bash leaves it when the job stops.
+  JOB = <<-'BASH'
+    resume() {
+      [ "$1" -gt 128 ] || return
+      echo stopped
+      read -r _
+      fg >/dev/null
+      resume $?
+    }
+    "$0"
+    resume $?
+    echo ended
+    BASH
+
+  getter reports = [] of String
+  getter process : Process
+  getter pty : Xpty::UnixPty
+
+  @written = IO::Memory.new
+
+  def self.open(name : String, *, job : Bool = false, & : Screen ->) : Nil
+    screen = new(name, job)
+    begin
+      yield screen
+    ensure
+      screen.close
+    end
+  end
+
+  def initialize(name : String, @job : Bool)
+    program = Process.executable_path || raise "no path to the spec binary"
+    command, args = job ? {"bash", ["-mc", JOB, program]} : {program, [] of String}
+    @pty = Xpty::UnixPty.new(40, 10)
+    @process = @pty.spawn(command, args, env: {App::VARIABLE => name}, output: Process::Redirect::Pipe)
+    spawn { drain }
+    spawn { collect }
+  end
+
+  def type(text : String) : Nil
+    @pty.master.write(text.to_slice)
+    @pty.master.flush
+  end
+
+  def written : String
+    @written.to_s
+  end
+
+  def raw? : Bool
+    raise IO::Error.from_errno("tcgetattr") unless LibC.tcgetattr(@pty.slave.fd, out mode) == 0
+    mode.c_lflag & (LibC::ICANON | LibC::ECHO) == 0
+  end
+
+  def wait_report(line : String, count : Int32 = 1) : Nil
+    wait("report #{line.inspect}") { @reports.count(line) >= count }
+  end
+
+  def wait_written(text : String, count : Int32 = 1) : Nil
+    wait("output #{text.inspect}") { written.scan(text).size >= count }
+  end
+
+  def wait_raw(raw : Bool) : Nil
+    wait(raw ? "raw mode" : "cooked mode") { raw? == raw }
+  end
+
+  def close : Nil
+    kill_job if @job
+    @process.signal(Signal::KILL) unless @process.terminated?
+    @process.wait
+    @pty.close
+  end
+
+  # A stopped program would outlive its shell. The shell reaps it before it reports the end, so until then the process
+  # id is still the program's.
+  private def kill_job : Nil
+    return if @reports.includes?("ended")
+    pid = @reports.find(&.starts_with?("pid ")) || return
+    Process.signal(Signal::KILL, pid.lchop("pid ").to_i)
+  rescue RuntimeError
+    # It ended meanwhile.
+  end
+
+  private def wait(what : String, & : -> Bool) : Nil
+    deadline = Time.instant + 5.seconds
+    until yield
+      fail "no #{what}; reports #{@reports}, output #{written.inspect}" if Time.instant > deadline
+      sleep 2.milliseconds
+    end
+  end
+
+  private def drain : Nil
+    buffer = Bytes.new(4096)
+    while (count = @pty.master.read(buffer)) > 0
+      @written.write(buffer[0, count])
+    end
+  rescue IO::Error
+    # The pty closed.
+  end
+
+  private def collect : Nil
+    @process.output.each_line { |line| @reports << line }
+  rescue IO::Error
+    # The process was closed.
+  end
+end
+
+private def focus_messages(*reads : String) : Array(Bool)
+  parser = TUIUtil::InputParser.new
+  reads.to_a.flat_map { |read| parser.feed(read.to_slice, false) }.map(&.as(TUIUtil::FocusMsg).focused?)
+end
+
+describe "focus events" do
+  it "reads gained and lost focus" do
+    focus_messages("\e[I\e[O").should eq([true, false])
+  end
+
+  it "reads a report split over two reads" do
+    focus_messages("\e[", "I").should eq([true])
+  end
+
+  it "reach the model of a program that asks for them" do
+    Screen.open("focus") do |screen|
+      screen.wait_written(TUIUtil::Session::FOCUS_ON)
+      screen.type("\e[O\e[I")
+      screen.wait_report("focus false")
+      screen.wait_report("focus true")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.wait_written(TUIUtil::Session::FOCUS_OFF)
+      screen.reports.select(&.starts_with?("focus")).should eq(["focus false", "focus true"])
+    end
+  end
+
+  it "are not asked for by default" do
+    Screen.open("plain") do |screen|
+      screen.wait_written("drawn")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.wait_written("\e[?25h")
+      screen.written.should_not contain(TUIUtil::Session::FOCUS_ON)
+      screen.written.should_not contain(TUIUtil::Session::FOCUS_OFF)
+    end
+  end
+end
+
+describe "raw mode" do
+  it "lasts as long as the session" do
+    Screen.open("session") do |screen|
+      screen.wait_report("open")
+      screen.raw?.should be_true
+      screen.type("q")
+      screen.wait_report("done")
+      screen.raw?.should be_false
+    end
+  end
+
+  it "ends when the block raises" do
+    Screen.open("raise") do |screen|
+      screen.wait_report("open")
+      screen.raw?.should be_true
+      screen.type("x")
+      screen.wait_report("raised broken")
+      screen.raw?.should be_false
+    end
+  end
+
+  it "delivers keys at once, control keys included" do
+    Screen.open("session") do |screen|
+      screen.wait_report("open")
+      screen.type("a")
+      screen.wait_report("key a")
+      screen.type("\x03")
+      screen.wait_report("key ctrl+c")
+      screen.type("\x1a")
+      screen.wait_report("key ctrl+z")
+    end
+  end
+
+  it "keeps enter typed before it began" do
+    Screen.open("typed") do |screen|
+      screen.wait_report("ready")
+      screen.raw?.should be_false
+      screen.type("\r")
+      screen.wait_report("key enter")
+    end
+  end
+end
+
+describe "suspending" do
+  {
+    "SUSPEND" => ->(screen : Screen) { screen.type("z") },
+    "SIGTSTP" => ->(screen : Screen) { screen.pty.signal_foreground(Signal::TSTP); nil },
+  }.each do |cause, suspend|
+    it "gives the terminal back and takes it again after #{cause}" do
+      Screen.open("focus", job: true) do |screen|
+        screen.wait_written("drawn")
+        screen.raw?.should be_true
+        suspend.call(screen)
+
+        screen.wait_report("stopped")
+        screen.wait_written(TUIUtil::Session::FOCUS_OFF)
+        screen.wait_written("\e[?25h")
+        screen.raw?.should be_false
+        resizes = screen.reports.count("resize")
+
+        screen.type("\r")
+        screen.wait_written(TUIUtil::Session::FOCUS_ON, 2)
+        screen.wait_report("resize", resizes + 1)
+        screen.wait_written("drawn", 2)
+        screen.wait_raw(true)
+
+        screen.type("a")
+        screen.wait_report("key a")
+        screen.type("q")
+        screen.wait_report("done")
+        screen.raw?.should be_false
+        screen.type("\r")
+        screen.wait_report("ended")
+      end
+    end
+  end
+
+  it "works more than once" do
+    Screen.open("focus", job: true) do |screen|
+      screen.wait_written("drawn")
+      screen.type("z")
+      screen.wait_report("stopped")
+      screen.type("\r")
+      screen.wait_written(TUIUtil::Session::FOCUS_ON, 2)
+      screen.wait_raw(true)
+      screen.pty.signal_foreground(Signal::TSTP)
+      screen.wait_report("stopped", 2)
+      screen.wait_written(TUIUtil::Session::FOCUS_OFF, 2)
+      screen.raw?.should be_false
+      screen.type("\r")
+      screen.wait_written(TUIUtil::Session::FOCUS_ON, 3)
+      screen.wait_raw(true)
+      screen.type("q")
+      screen.wait_report("done")
+      screen.type("\r")
+      screen.wait_report("ended")
+    end
+  end
+end
