@@ -53,6 +53,12 @@ module TUIUtil
       (0...labels.size).select { |index| labels[index].downcase.includes?(wanted) }
     end
 
+    # Returns the *labels* that hold the characters of the query in order, the best match first, as
+    # `Fuzzy.filter` ranks them; all when it is empty.
+    def rank(labels : Indexable(String)) : Array(Fuzzy::Match)
+      Fuzzy.filter(query, labels)
+    end
+
     # Returns the index of the label to jump to from index *from*, or nil when none starts with the query.
     #
     # Typing one letter again and again goes through the labels that start with it.
