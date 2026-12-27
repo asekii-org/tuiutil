@@ -87,14 +87,14 @@ no messages. On the program, `Press` needs `mouse: true`, `Drag` needs
 
 ## Hooks
 
-| Hook            | Runs                                                       |
-|-----------------|------------------------------------------------------------|
-| `on_start`      | when the program starts                                    |
-| `on_stop`       | when the program ends                                      |
-| `on_resize`     | when the terminal size changes, with width and height      |
-| `before_update` | before each message; returns it, another one, or nil       |
-| `after_render`  | after each drawing                                         |
-| `on_error`      | when the program fails, after the terminal is restored     |
+| Hook            | Runs                                                   |
+|-----------------|--------------------------------------------------------|
+| `on_start`      | when the program starts                                |
+| `on_stop`       | when the program ends                                  |
+| `on_resize`     | when the terminal size changes, with width and height  |
+| `before_update` | before each message; returns it, another one, or nil   |
+| `after_render`  | after each drawing                                     |
+| `on_error`      | when the program fails, after the terminal is restored |
 
 A program run by a `Host` does not call them.
 

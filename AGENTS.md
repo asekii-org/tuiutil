@@ -2,15 +2,15 @@
 
 ## Layout
 
-| Path                      | Holds                                              |
-|---------------------------|----------------------------------------------------|
-| `src/tuiutil/program.cr`  | loop, messages, commands, hooks, `Host`            |
-| `src/tuiutil/renderer.cr` | drawing, line diff                                 |
-| `src/tuiutil/key*.cr`     | input parser, keys, key map                        |
-| `src/tuiutil/ansi/`       | scanner, SGR, color profiles, text width           |
-| `src/tuiutil/term/`       | raw mode, size, terminal queries                   |
-| `src/tuiutil/behaviours/` | one behaviour per file                             |
-| `src/tuiutil/style/`      | opt-in look, loaded by `tuiutil/style`             |
+| Path                      | Holds                                    |
+|---------------------------|------------------------------------------|
+| `src/tuiutil/program.cr`  | loop, messages, commands, hooks, `Host`  |
+| `src/tuiutil/renderer.cr` | drawing, line diff                       |
+| `src/tuiutil/key*.cr`     | input parser, keys, key map              |
+| `src/tuiutil/ansi/`       | scanner, SGR, color profiles, text width |
+| `src/tuiutil/term/`       | raw mode, size, terminal queries         |
+| `src/tuiutil/behaviours/` | one behaviour per file                   |
+| `src/tuiutil/style/`      | opt-in look, loaded by `tuiutil/style`   |
 
 ## Rules
 
