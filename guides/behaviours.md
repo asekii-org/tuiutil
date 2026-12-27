@@ -25,6 +25,7 @@ reads the terminal: pass it messages, look at the result, and draw its state.
 | `Blink`         | tells whether a text cursor shows                            |
 | `Timer`         | waits for a span, can be restarted and stopped               |
 | `Typeahead`     | filters a list or jumps in it by typed characters            |
+| `Fuzzy`         | finds and ranks labels that roughly match a query            |
 | `Keys`          | binds keys to actions, see [Input](input.md#binding-keys)    |
 | `History`       | keeps states for undo and redo                               |
 
@@ -91,8 +92,19 @@ start, length = scroll.thumb(track)
 scroll.to(scroll.offset_at(msg.y - grabbed, track))
 ```
 
-`Typeahead#filter` returns the indexes of matching labels, and `Typeahead#jump`
-the next match. Both ignore case.
+`Typeahead#filter` returns the indexes of the labels that contain the query, and
+`Typeahead#jump` the next match. `Typeahead#rank` also finds labels with other
+characters between those of the query, and puts the best first:
+
+```crystal
+typeahead.rank(labels).each do |match|
+  match.index     # of the label
+  match.positions # the characters to highlight
+end
+```
+
+All ignore case. `Fuzzy.filter(query, labels)` does the same for a query from
+elsewhere, such as a text field.
 
 ## Focus
 
