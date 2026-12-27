@@ -16,6 +16,11 @@ dependencies:
     github: asekii-org/vtutil
     version: ~> 0.1.1
 
+development_dependencies:
+  xpty:
+    github: shpeckman/xpty
+    version: ~> 0.5.0
+
 crystal: ">= 1.23.0"
 
 license: MIT

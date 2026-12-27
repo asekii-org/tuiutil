@@ -1,0 +1,272 @@
+module TUIUtil
+  # Draws frames inline below the cursor, repainting the lines that changed in place.
+  class Renderer
+    HIDE_CURSOR = "\e[?25l"
+    SHOW_CURSOR = "\e[?25h"
+    PASTE_ON    = "\e[?2004h"
+    PASTE_OFF   = "\e[?2004l"
+    ALT_SCREEN  = "\e[?1049h"
+    MAIN_SCREEN = "\e[?1049l"
+    CLEAR_LINE  = "\e[2K"
+    CLEAR_BELOW = "\e[J"
+    CURSOR_HOME = "\e[H"
+    CURSOR_ASK  = "\e[6n"
+    # The kitty keyboard protocol, with keys that tell esc, alt and ctrl apart and with the shifted character.
+    KITTY_ON  = "\e[>5u"
+    KITTY_OFF = "\e[<u"
+    # xterm's modifyOtherKeys, for terminals without the kitty protocol.
+    MODIFY_ON  = "\e[>4;1m"
+    MODIFY_OFF = "\e[>4m"
+
+    @lines = [] of String
+    @last_frame : String? = nil
+    # The width the previous frame was drawn at, 0 when unknown.
+    @cols = 0
+    # The height of the screen the previous frame was drawn on, 0 when unknown.
+    @rows = 0
+    # Whether no line of the last frame leaves a style, link or cursor move to the lines after it.
+    @closed = false
+    # Lines the last frame lost at the top because the screen was too short.
+    @dropped = 0
+    # The screen row of the frame's first line, nil when unknown.
+    @top : Int32? = nil
+    # How far the cursor was below the frame's first line when its position was asked for.
+    @asked : Int32? = nil
+
+    def initialize(@io : IO::FileDescriptor, *, @alt_screen : Bool = false, term : String? = ENV["TERM"]?)
+      @profile = Ansi::Profile.detect(@io, ENV.to_h)
+      @keys_on, @keys_off = Renderer.keyboard(term)
+    end
+
+    # Returns the sequences that turn the better key reports on and off for the terminal named *term*.
+    #
+    # Terminals that do not know them ignore the kitty ones. modifyOtherKeys goes only to terminals that take
+    # xterm's sequences, since others read it as underlined bold.
+    # :nodoc:
+    def self.keyboard(term : String?) : {String, String}
+      return {"", ""} if term.nil? || term.in?("dumb", "linux") || term.starts_with?("vt")
+      if term.starts_with?("xterm") || term.starts_with?("tmux") || term.starts_with?("screen") ||
+         term.starts_with?("foot")
+        {KITTY_ON + MODIFY_ON, MODIFY_OFF + KITTY_OFF}
+      else
+        {KITTY_ON, KITTY_OFF}
+      end
+    end
+
+    # Hides the cursor and turns on bracketed paste, the better key reports (and the alternate screen when asked).
+    def start : Nil
+      @io << ALT_SCREEN << CURSOR_HOME if @alt_screen
+      @io << HIDE_CURSOR << PASTE_ON << @keys_on
+      @io.flush
+    end
+
+    # Draws *view*, replacing the previous frame. Lines that stay the same are not written again.
+    def render(view : String) : Nil
+      cols, rows = Term.size(@io) || {0, 0}
+      return if view == @last_frame && cols == @cols && rows == @rows
+      known = !@last_frame.nil?
+      @last_frame = view
+      lines = @profile.convert(view).split('\n')
+      lines = lines.map { |l| Ansi.truncate(l, cols) } if cols > 0
+      # Terminals drop blank cells when they reflow, so padding would make rewinding count rows that are gone.
+      lines = lines.map { |l| Renderer.trim(l) }
+      dropped = 0
+      if rows > 0 && lines.size > rows
+        # The alternate screen clips the frame at the bottom; inline frames drop lines from the top.
+        dropped = lines.size - rows unless @alt_screen
+        lines = lines[dropped, rows]
+      end
+      closed = lines.all? { |l| Renderer.closed?(l) }
+      # A line that leaves a style open colours the ones below it, so those cannot be skipped.
+      same_place = known && cols > 0 && cols == @cols && rows == @rows && dropped == @dropped &&
+                   lines.size == @lines.size
+      frame = same_place && closed && @closed ? changes(lines) : repaint(lines, cols, closed)
+      # A frame of another height may have scrolled the screen.
+      forget_position if lines.size != @lines.size || cols != @cols
+      @dropped = dropped
+      @lines = lines
+      @closed = closed
+      @cols = cols
+      @rows = rows
+      return if frame.empty?
+      @io << frame
+      @io.flush
+    end
+
+    # Makes the next `#render` draw every line, as after something else wrote to the screen.
+    def invalidate : Nil
+      @last_frame = nil
+      forget_position
+    end
+
+    # Draws the last frame *view*, restores the cursor and leaves the cursor below the output.
+    def stop(view : String) : Nil
+      # kitty keeps the key flags of each screen apart, so they go off on the screen they went on.
+      @io << @keys_off
+      if @alt_screen
+        @io << MAIN_SCREEN
+      else
+        if view.empty?
+          clear = String.build do |io|
+            rewind(io, Term.size(@io).try(&.[0]) || 0)
+            io << CLEAR_LINE << CLEAR_BELOW
+          end
+          @io << clear
+        else
+          render(view)
+          @io << "\r\n"
+        end
+      end
+      @io << PASTE_OFF << SHOW_CURSOR
+      @io.flush
+      @lines.clear
+      invalidate
+    end
+
+    # Returns the line of the last view shown at screen row *y*, or nil while the frame's position is unknown. Rows
+    # above and below the frame give lines outside the view.
+    # :nodoc:
+    def view_row(y : Int32) : Int32?
+      return y if @alt_screen
+      @top.try { |top| y - top + @dropped }
+    end
+
+    # Asks the terminal for the cursor's position; the answer goes to `#cursor_at`.
+    # :nodoc:
+    def ask_position : Nil
+      cols = Term.size(@io).try(&.[0]) || 0
+      @asked = Renderer.rows(@lines, @cols, cols) - 1
+      @io << CURSOR_ASK
+      @io.flush
+    end
+
+    # Takes the screen row the cursor was on when `#ask_position` was called. It is ignored when the frame has
+    # changed height since.
+    # :nodoc:
+    def cursor_at(row : Int32) : Nil
+      @asked.try { |below| @top = row - below }
+      @asked = nil
+    end
+
+    # Drops the frame's position, as after a resize.
+    # :nodoc:
+    def forget_position : Nil
+      @top = nil
+      @asked = nil
+    end
+
+    # Returns the output that draws all of *lines* over the previous frame. Unless they are *closed*, it ends any
+    # style and link they leave open, which would otherwise colour the next frame.
+    private def repaint(lines : Array(String), cols : Int32, closed : Bool) : String
+      String.build do |io|
+        rewind(io, cols)
+        lines.each_with_index do |line, i|
+          io << "\r\n" if i > 0
+          io << CLEAR_LINE << line
+        end
+        io << "\e[m\e]8;;\e\\" unless closed
+        io << CLEAR_BELOW if lines.size < Renderer.rows(@lines, @cols, cols)
+      end
+    end
+
+    # Returns the output that draws only the lines that differ from the previous frame, which has as many lines.
+    # The cursor starts and ends on the last line.
+    private def changes(lines : Array(String)) : String
+      last = lines.size - 1
+      String.build do |io|
+        at = last
+        lines.each_with_index do |line, i|
+          next if line == @lines[i]
+          move(io, at, i)
+          io << '\r' << CLEAR_LINE << line
+          at = i
+        end
+        move(io, at, last)
+      end
+    end
+
+    # Moves the cursor from line *from* to line *to*.
+    private def move(io : IO, from : Int32, to : Int32) : Nil
+      if to < from
+        io << "\e[" << from - to << 'A'
+      elsif to > from
+        io << "\e[" << to - from << 'B'
+      end
+    end
+
+    # Moves the cursor to the start of the previous frame, now that the terminal is *cols* wide.
+    private def rewind(io : IO, cols : Int32) : Nil
+      io << '\r'
+      up = Renderer.rows(@lines, @cols, cols) - 1
+      io << "\e[" << up << 'A' if up > 0
+    end
+
+    # Returns the rows *lines* drawn *was* columns wide take once the terminal is *now* wide. Terminals that
+    # reflow (most do) wrap lines wider than a narrower window onto more rows.
+    def self.rows(lines : Array(String), was : Int32, now : Int32) : Int32
+      return lines.size unless 0 < now < was
+      lines.sum { |line| Math.max(1, (Ansi.width(line) + now - 1) // now) }
+    end
+
+    # Returns whether *line* ends in no style and no link, and holds nothing that acts beyond the line.
+    # :nodoc:
+    def self.closed?(line : String) : Bool
+      plain = true
+      linked = false
+      Ansi.each_token(line) do |kind, offset, size, _|
+        case kind
+        in .text?
+        in .control?
+          return false
+        in .escape?
+          sequence = line.byte_slice(offset, size)
+          if sequence.starts_with?("\e[") && sequence.ends_with?('m')
+            plain = sequence.in?("\e[m", "\e[0m")
+          elsif sequence.starts_with?("\e]8;")
+            linked = !sequence.lchop("\e]8;").partition(';')[2].rstrip("\a\e\\").empty?
+          else
+            return false
+          end
+        end
+      end
+      plain && !linked
+    end
+
+    # Returns *line* without the spaces at its end that are drawn in no style; clearing the line already blanks
+    # them. Spaces in a style, as a coloured background, stay.
+    def self.trim(line : String) : String
+      return line unless line.ends_with?(' ') || line.ends_with?('m')
+      # Byte offset after the last cell that must stay, and whether no style is active.
+      keep = 0
+      plain = true
+      reader = Char::Reader.new(line)
+      while reader.has_next?
+        char = reader.current_char
+        if char == '\e'
+          start = reader.pos
+          reader.next_char
+          if reader.current_char == '['
+            reader.next_char
+            while reader.has_next? && !reader.current_char.in?('@'..'~')
+              reader.next_char
+            end
+            if reader.current_char == 'm'
+              params = line.byte_slice(start + 2, reader.pos - start - 2)
+              plain = params.empty? || params == "0"
+            end
+          end
+          reader.next_char if reader.has_next?
+          next
+        end
+        reader.next_char
+        keep = reader.pos unless char == ' ' && plain
+      end
+      return line if keep == line.bytesize
+      # Drop the unstyled spaces but keep the escape sequences among and after them.
+      String.build do |io|
+        io << line.byte_slice(0, keep)
+        line.byte_slice(keep).scan(/\e(?:\[[0-?]*[ -\/]*[@-~]|.)/) { |m| io << m[0] }
+      end
+    end
+  end
+end
