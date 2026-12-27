@@ -68,18 +68,19 @@ A program draws inline, below the prompt, unless `alt_screen: true` is set.
 Input works the same in both, and mouse positions count from the top left
 corner of the view.
 
-| Option of `Program.new` | Effect                                              |
-|-------------------------|-----------------------------------------------------|
-| `alt_screen: true`      | draws on the alternate screen                       |
-| `max_height:`           | limits the rows of an inline view                   |
-| `mouse: true`           | reports presses, releases and the wheel             |
-| `drag: true`            | also reports motion with a button held              |
-| `hover: true`           | also reports motion without a button                |
-| `focus: true`           | sends `FocusMsg` when the terminal's focus changes  |
-| `drops: true`           | takes [drops](drag-and-drop.md) from other windows  |
-| `drag_out: true`        | offers [drags](drag-and-drop.md) to other windows   |
-| `colors: true`          | sends the terminal's [colors](#asking-the-terminal) |
-| `key_map:`              | [remaps keys](input.md#remapping-keys)              |
+| Option of `Program.new` | Effect                                                                |
+|-------------------------|-----------------------------------------------------------------------|
+| `alt_screen: true`      | draws on the alternate screen                                         |
+| `max_height:`           | limits the rows of an inline view                                     |
+| `mouse: true`           | reports presses, releases and the wheel                               |
+| `drag: true`            | also reports motion with a button held                                |
+| `hover: true`           | also reports motion without a button                                  |
+| `focus: true`           | sends `FocusMsg` when the terminal's focus changes                    |
+| `drops: true`           | takes [drops](drag-and-drop.md) from other windows                    |
+| `drag_out: true`        | offers [drags](drag-and-drop.md) to other windows                     |
+| `colors: true`          | sends the terminal's [colors](#asking-the-terminal)                   |
+| `pastes:`               | takes [pastes](clipboard.md#pasting-images) of images and other types |
+| `key_map:`              | [remaps keys](input.md#remapping-keys)                                |
 
 `drag` and `hover` need `mouse`.
 
@@ -104,7 +105,8 @@ for synchronized output. A `ModeMsg` always answers. Its `supported?` is false
 when the terminal does not know the mode or stays silent for half a second.
 
 A program that ends or hands over the terminal waits up to half a second for
-open answers, so that they do not end up in the shell.
+open answers, those about the [clipboard](clipboard.md) included, so that they
+do not end up in the shell.
 
 ## Cursor and pointer
 
@@ -142,8 +144,8 @@ A program run by a `Host` does not call them.
 
 A model that runs other models:
 
-- passes their `AskClipboardMsg`, `DragDrop::Request` and `Queries::Request` on to
-  the program,
+- passes their `AskClipboardMsg`, `Clipboard::Request`, `DragDrop::Request` and
+  `Queries::Request` on to the program,
 - decides whether to pass on `Status::Request`, which changes the title,
   progress or notifications of the whole terminal,
 - moves their `text_cursor` with `TextCursor#offset`,
@@ -164,3 +166,4 @@ end
 
 It takes the same options for input and colors. `session.queries.ask_mode` asks
 about a mode; without a time limit, so a silent terminal gives no `ModeMsg`.
+`session.clipboard` reads and writes the terminal's clipboard.

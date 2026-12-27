@@ -66,6 +66,27 @@ private module App
     end
   end
 
+  # Reads and writes the terminal's clipboard, and reports pastes.
+  class ClipboardModel < Model
+    def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+      case msg
+      when TUIUtil::PasteMsg            then App.report("paste #{msg.text}")
+      when TUIUtil::ClipboardMsg        then App.report("text #{msg.text}")
+      when TUIUtil::ClipboardDataMsg    then App.report("data #{msg.text.inspect} #{msg.error.inspect}")
+      when TUIUtil::ClipboardWrittenMsg then App.report("written #{msg.error.inspect}")
+      when TUIUtil::KeyMsg
+        case msg.to_s
+        when "r" then return TUIUtil::Clipboard.read_cmd("text/plain")
+        when "w" then return TUIUtil::Clipboard.write_cmd({"text/plain" => "mine"})
+        when "a" then return -> { TUIUtil::AskClipboardMsg.new.as(TUIUtil::Msg?) }
+        end
+        super
+      else
+        super
+      end
+    end
+  end
+
   def self.report(line : String) : Nil
     STDOUT.puts line
     STDOUT.flush
@@ -81,11 +102,12 @@ private module App
 
   def self.run(name : String) : Nil
     case name
-    when "plain"  then TUIUtil::Program.new(Model.new).run
-    when "focus"  then TUIUtil::Program.new(Model.new, focus: true).run
-    when "drop"   then TUIUtil::Program.new(DropModel.new, alt_screen: true, drops: true).run
-    when "status" then TUIUtil::Program.new(StatusModel.new).run
-    when "colors" then TUIUtil::Program.new(QueryModel.new, colors: true).run
+    when "plain"     then TUIUtil::Program.new(Model.new).run
+    when "focus"     then TUIUtil::Program.new(Model.new, focus: true).run
+    when "drop"      then TUIUtil::Program.new(DropModel.new, alt_screen: true, drops: true).run
+    when "status"    then TUIUtil::Program.new(StatusModel.new).run
+    when "colors"    then TUIUtil::Program.new(QueryModel.new, colors: true).run
+    when "clipboard" then TUIUtil::Program.new(ClipboardModel.new, pastes: ["image/png"]).run
     when "query"
       TUIUtil::Session.open(STDERR, colors: true) do |session|
         report("open")
@@ -158,8 +180,8 @@ private class Screen
   getter process : Process
   getter pty : Xpty::UnixPty
   getter terminal = VTUtil::Terminal.new(40, 10)
+  getter emulator : VTUtil::Emulator? = nil
 
-  @emulator : VTUtil::Emulator? = nil
   @written = IO::Memory.new
 
   # With *answers* a terminal emulator answers the program.
@@ -178,7 +200,7 @@ private class Screen
     @pty = Xpty::UnixPty.new(40, 10)
     @process = @pty.spawn(command, args, env: {App::VARIABLE => name}, output: Process::Redirect::Pipe)
     if answers
-      @emulator = VTUtil::Emulator.new(@terminal).tap(&.on_output { |bytes| type(String.new(bytes)) })
+      @emulator = VTUtil::Emulator.new(@terminal, VTUtil::Emulator::Options.new(read_clipboard: true)).tap(&.on_output { |bytes| type(String.new(bytes)) })
     end
     spawn { drain }
     spawn { collect }
@@ -386,6 +408,108 @@ describe "terminal queries" do
       screen.wait_report("done")
       screen.written.should_not contain(TUIUtil::Queries::ASK_END)
       screen.written.should_not contain(TUIUtil::Queries::COLORS_ON)
+    end
+  end
+end
+
+describe "the terminal's clipboard" do
+  it "is read, written and pasted from through a real emulator" do
+    Screen.open("clipboard", answers: true) do |screen|
+      copied = [] of String
+      screen.terminal.on_event do |event|
+        case event
+        when VTUtil::Terminal::Event::ClipboardRead then event.reply.call("held".to_slice)
+        when VTUtil::Terminal::Event::Clipboard     then copied << event.text
+        end
+      end
+      screen.wait_written(TUIUtil::Clipboard::Client::PASTES_ON)
+      screen.type("r")
+      screen.wait_report(%(data "held" nil))
+      screen.type("w")
+      screen.wait_report("written nil")
+      copied.should eq ["mine"]
+      screen.type("a")
+      screen.wait_report("text held")
+      screen.emulator.try(&.paste("pasted"))
+      screen.wait_report("paste pasted")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.wait_written(TUIUtil::Clipboard::Client::PASTES_OFF)
+    end
+  end
+
+  it "is read with OSC 52 where the terminal speaks nothing else" do
+    Screen.open("clipboard") do |screen|
+      screen.wait_written("drawn")
+      screen.type("a")
+      screen.wait_written("\e[?5522$p")
+      screen.type("\e[?5522;0$y\e[?62c")
+      screen.wait_written(TUIUtil::Clipboard::ASK)
+      screen.type("\e]52;c;aGk=\a")
+      screen.wait_report("text hi")
+      screen.type("r")
+      screen.wait_report(%(data nil "ENOSYS"))
+      screen.type("q")
+      screen.wait_report("done")
+    end
+  end
+
+  it "leaves no late answer to the shell" do
+    Screen.open("clipboard") do |screen|
+      screen.wait_written("drawn")
+      screen.type("w")
+      screen.wait_written("\e[?5522$p")
+      screen.type("\e[?5522;2$y\e[?62c")
+      screen.wait_written("\e]5522;type=wdata\e\\")
+      screen.type("q")
+      sleep 50.milliseconds
+      screen.reports.should_not contain "done"
+      id = screen.written.match!(/type=write:id=([^:]+)/)[1]
+      screen.type("\e]5522;type=write:status=DONE:id=#{id}\e\\")
+      screen.wait_report("done")
+      screen.type("\r")
+      screen.wait_report(%(typed ""))
+    end
+  end
+
+  it "does not keep a program that ends without an answer" do
+    Screen.open("clipboard") do |screen|
+      screen.wait_written("drawn")
+      screen.type("r")
+      screen.wait_written("\e[?5522$p")
+      screen.type("\e[?5522;2$y\e[?62c")
+      screen.wait_written("type=read:id=")
+      screen.type("q")
+      screen.wait_report("done")
+    end
+  end
+
+  it "takes pastes again after a suspension, which ends open requests" do
+    Screen.open("clipboard", job: true) do |screen|
+      screen.wait_written("drawn")
+      screen.type("r")
+      screen.wait_written("\e[?5522$p")
+      screen.type("\e[?5522;2$y\e[?62c")
+      screen.wait_written("type=read:id=")
+      screen.type("z")
+      screen.wait_report("stopped")
+      screen.wait_written(TUIUtil::Clipboard::Client::PASTES_OFF)
+      screen.type("\r")
+      screen.wait_written(TUIUtil::Clipboard::Client::PASTES_ON, 2)
+      screen.wait_report(%(data nil "ETIMEDOUT"))
+      screen.type("q")
+      screen.wait_report("done")
+      screen.type("\r")
+      screen.wait_report("ended")
+    end
+  end
+
+  it "is left alone by default" do
+    Screen.open("plain") do |screen|
+      screen.wait_written("drawn")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.written.should_not contain("5522")
     end
   end
 end

@@ -1,22 +1,13 @@
 require "base64"
 
 module TUIUtil
-  # Carries text read from the clipboard.
-  class ClipboardMsg < Msg
-    getter text : String
-
-    def initialize(@text : String)
-    end
-  end
-
-  # Asks the terminal for its clipboard. `Program` sends the request, and the
-  # answer arrives as a `ClipboardMsg`. Many terminals refuse and stay silent.
-  class AskClipboardMsg < Msg
-    include HostRequest
-  end
-
   # Reads and writes the system clipboard, through the desktop's clipboard
   # program or else through the terminal.
+  #
+  # Text goes everywhere. `.read_cmd`, `.types_cmd` and `.write_cmd` handle any
+  # MIME type, in terminals that speak kitty's clipboard protocol; elsewhere
+  # their answer has the error `ENOSYS`. Each sends a `Request`, which a model
+  # that runs other models passes on to the program.
   module Clipboard
     # Sequence that asks the terminal for its clipboard.
     ASK = "\e]52;c;?\a"
@@ -89,6 +80,41 @@ module TUIUtil
           AskClipboardMsg.new.as(Msg?)
         end
       end
+    end
+
+    # Returns a command that reads the data of *mimes*, all in one
+    # `ClipboardDataMsg`. *primary* reads the primary selection instead.
+    #
+    # The terminal may ask the user first, so the answer can take long.
+    def self.read_cmd(mimes : Enumerable(String), *, primary : Bool = false) : Cmd
+      list = mimes.to_a
+      request(&.read(list, primary))
+    end
+
+    # :ditto:
+    def self.read_cmd(*mimes : String, primary : Bool = false) : Cmd
+      read_cmd(mimes.to_a, primary: primary)
+    end
+
+    # Returns a command that asks for the MIME types on the clipboard, which
+    # arrive as a `ClipboardTypesMsg`.
+    def self.types_cmd(*, primary : Bool = false) : Cmd
+      request(&.types(primary))
+    end
+
+    # Returns a command that puts *data*, text or bytes by MIME type, on the
+    # clipboard. A `ClipboardWrittenMsg` tells how it went.
+    #
+    # ```
+    # Clipboard.write_cmd({"text/html" => "<b>42</b>", "text/plain" => "42"})
+    # ```
+    def self.write_cmd(data : Hash(String, _), *, primary : Bool = false) : Cmd
+      bytes = data.transform_values(&.to_slice.as(Bytes))
+      request(&.write(bytes, primary))
+    end
+
+    private def self.request(&action : Client ->) : Cmd
+      Cmd.new { Request.new(action).as(Msg?) }
     end
 
     # Returns the sequence that makes a terminal copy *text*.

@@ -18,7 +18,7 @@ For people and agents who change tuiutil itself.
 | `src/tuiutil/input/`                 | keys, input parser, key map                      |
 | `src/tuiutil/ansi/`                  | scanner, SGR, color profiles, text width         |
 | `src/tuiutil/term/`                  | raw mode, size, `Session`, `Status`, `Queries`   |
-| `src/tuiutil/term/clipboard.cr`      | clipboard programs and OSC 52                    |
+| `src/tuiutil/term/clipboard/`        | clipboard programs, OSC 52 and OSC 5522          |
 | `src/tuiutil/term/drag_drop/`        | desktop drags, OSC 72                            |
 | `src/tuiutil/layout.cr`              | `Rect`, `Size`, `Axis`, `Layout`                 |
 | `src/tuiutil/behaviours/`            | one behaviour per file, click helpers            |
@@ -50,6 +50,18 @@ For people and agents who change tuiutil itself.
   for typed text. `Program` does so in `await_answer`, `Session` in `drain`.
 - The parser drops answers unless `expect_replies` is set. OSC answers are
   buffered apart, since a split one would be flushed as typed keys.
+
+## Clipboard
+
+- `Clipboard::Client` puts its answers in a queue. `Program#next_message` and
+  `Session#each_message` take them from there.
+- It asks for mode 5522 on the first request, not at start, and forgets the
+  answer when the terminal changes hands. The model does not hear of it.
+- Requests carry an id, paste events have none.
+- Answers have no time limit while the program runs, since the terminal may be
+  asking the user. `await_answer` and `drain` do not wait for long.
+- kitty is stricter than vtutil's emulator: only the last packet of a type may be
+  padded, and the password of a paste counts only with a name and only once.
 
 ## Renderer
 

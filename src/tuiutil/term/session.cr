@@ -16,6 +16,8 @@ module TUIUtil
     getter renderer : Renderer
     # The terminal's side of drags to and from other windows.
     getter drag_drop : DragDrop::Client
+    # The terminal's clipboard.
+    getter clipboard : Clipboard::Client
     # What the terminal is asked about itself.
     getter queries : Queries
     # The terminal keys are read from, nil without one.
@@ -28,14 +30,16 @@ module TUIUtil
     # *mouse* reports presses and the wheel, *drag* adds moves with a button held, *hover* all moves; both need
     # *mouse*. *focus* reports a `FocusMsg` when the terminal gains or loses focus. *drops* takes
     # drags from other windows and *drag_out* lets the user drag things to them; see `DragDrop`. *colors* reports the
-    # terminal's colors as a `ColorsMsg`, at start and when they change. *max_height* limits the rows of an inline frame.
+    # terminal's colors as a `ColorsMsg`, at start and when they change. *pastes* lists the MIME types that can be pasted
+    # besides text; see `Program.new`. *max_height* limits the rows of an inline frame.
     def initialize(@output : IO::FileDescriptor = STDERR, *, alt_screen : Bool = false, @input : Bool = true,
                    @mouse : Bool = false, @drag : Bool = false, @hover : Bool = false, @focus : Bool = false,
                    drops : Bool = false, drag_out : Bool = false, colors : Bool = false,
-                   max_height : Int32? = nil)
+                   pastes : Array(String) = [] of String, max_height : Int32? = nil)
       @renderer = Renderer.new(@output, alt_screen: alt_screen, max_height: max_height)
       @drag_drop = DragDrop::Client.new(@output, drops: drops, drag_out: drag_out)
       @queries = Queries.new(@output, colors: colors)
+      @clipboard = Clipboard::Client.new(@output, @queries, pastes: pastes)
     end
 
     # Takes the terminal, yields the session and restores the terminal however the block ends. SIGINT, SIGTERM and
@@ -106,35 +110,54 @@ module TUIUtil
       parser.expect_replies = true
       Program.read_input(tty, parser, @cooked) do |msgs|
         msgs.each do |msg|
-          case msg
-          when DragDrop::Report then msg = @drag_drop.receive(msg.body) || next
-          when Queries::Reply   then msg = @queries.receive(msg) || next
+          msg = route(msg)
+          yield msg if msg
+          while answer = @clipboard.take
+            yield answer
           end
-          yield msg
         end
         @started
       end
     end
 
+    # Hands an answer of the terminal to what asked for it, and returns what the caller should hear.
+    private def route(msg : Msg) : Msg?
+      case msg
+      when DragDrop::Report then @drag_drop.receive(msg.body)
+      when Queries::Reply   then @queries.receive(msg)
+      when Clipboard::Report
+        @clipboard.receive(msg.body)
+        nil
+      else msg
+      end
+    end
+
+    private def answers_due? : Bool
+      @queries.pending? || @clipboard.pending?
+    end
+
     # Reads the answers still on their way, so that the shell does not get them as typed text.
     private def drain : Nil
-      return unless (tty = @tty) && @queries.pending?
+      return unless (tty = @tty) && answers_due?
       parser = InputParser.new
       parser.expect_replies = true
       buffer = Bytes.new(4096)
       deadline = Time.instant + Queries::PATIENCE
-      while @queries.pending? && (left = deadline - Time.instant) > Time::Span.zero
+      while answers_due? && (left = deadline - Time.instant) > Time::Span.zero
         tty.read_timeout = left
         count = tty.read(buffer)
         break if count == 0
         parser.feed(buffer[0, count], flush: false).each do |msg|
-          @queries.receive(msg) if msg.is_a?(Queries::Reply)
+          route(msg)
+          # Data can take longer than a plain answer.
+          deadline = Time.instant + Queries::PATIENCE if msg.is_a?(Clipboard::Report)
         end
       end
     rescue IO::Error
       # The terminal is silent or gone.
     ensure
       @queries.forget
+      @clipboard.forget
     end
 
     private def report(on : Bool) : Nil
@@ -151,6 +174,7 @@ module TUIUtil
       end
       @output << (on ? FOCUS_ON : FOCUS_OFF) if @focus
       on ? @drag_drop.announce : @drag_drop.withdraw
+      on ? @clipboard.announce : @clipboard.withdraw
       on ? @queries.announce : @queries.withdraw
       @output.flush
     end

@@ -81,8 +81,9 @@ module TUIUtil
       end
     end
 
-    # A question without its last answer. *mode* is nil once the mode is known, and for the colors.
-    private record Question, number : Int32, mode : Int32?
+    # A question without its last answer. *mode* is nil once the mode is known, and for the colors. *probe* hears the
+    # state in place of the model.
+    private record Question, number : Int32, mode : Int32?, probe : Proc(ModeState, Nil)? = nil
 
     # Reports of a changed color scheme.
     COLORS_ON  = "\e[?2031h"
@@ -111,6 +112,12 @@ module TUIUtil
     # Asks about private mode *mode*; the answer arrives as a `ModeMsg`.
     def ask_mode(mode : Int32) : Nil
       ask("\e[?#{mode}$p", mode)
+    end
+
+    # Asks about private mode *mode* and calls *block* with its state, of which the model hears nothing.
+    # :nodoc:
+    def probe(mode : Int32, &block : ModeState ->) : Nil
+      ask("\e[?#{mode}$p", mode, block)
     end
 
     # Returns whether answers are outstanding.
@@ -168,15 +175,16 @@ module TUIUtil
       ask(ASK_COLORS, nil)
     end
 
-    private def ask(sequence : String, mode : Int32?) : Nil
+    private def ask(sequence : String, mode : Int32?, probe : Proc(ModeState, Nil)? = nil) : Nil
       @number += 1
-      @questions << Question.new(@number, mode)
+      @questions << Question.new(@number, mode, probe)
       @output << sequence << ASK_END
       @output.flush
     end
 
     private def unanswered(question : Question?) : Msg?
-      question.try(&.mode).try { |mode| ModeMsg.new(mode, :unknown) }
+      return unless question && (mode = question.mode)
+      tell(question.probe, mode, :unknown)
     end
 
     private def colors(background : Color?) : Msg?
@@ -192,10 +200,16 @@ module TUIUtil
       mode, _, state = body[1..].rchop("$y").partition(';')
       mode = mode.to_i? || return
       state = state.to_i?.try { |value| ModeState.from_value?(value) } || ModeState::Unknown
-      @questions.index { |question| question.mode == mode }.try do |index|
-        @questions[index] = @questions[index].copy_with(mode: nil)
-      end
-      ModeMsg.new(mode, state)
+      return ModeMsg.new(mode, state) unless index = @questions.index { |question| question.mode == mode }
+      question = @questions[index]
+      @questions[index] = question.copy_with(mode: nil)
+      tell(question.probe, mode, state)
+    end
+
+    private def tell(probe : Proc(ModeState, Nil)?, mode : Int32, state : ModeState) : Msg?
+      return ModeMsg.new(mode, state) unless probe
+      probe.call(state)
+      nil
     end
   end
 end

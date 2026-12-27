@@ -60,15 +60,20 @@ module TUIUtil
     #
     # *colors* sends the terminal's colors as a `ColorsMsg`, at start and when they change.
     #
+    # *pastes* lists the MIME types the user can paste besides text, in terminals that speak kitty's clipboard protocol.
+    # A paste brings the first of them that is on offer, as a `ClipboardDataMsg`, and otherwise text as a `PasteMsg`;
+    # list `text/plain` to prefer it to what follows.
+    #
     # *key_map* renames keys before the model gets them. A *host* runs the model in place of the terminal.
     def initialize(@model : Model, *, @timeout : Time::Span = Time::Span.zero, @output : IO::FileDescriptor = STDERR,
                    @alt_screen : Bool = false, @input : Bool = true, @mouse : Bool = false, @drag : Bool = false,
                    @hover : Bool = false, @self_ending : Bool = false, focus : Bool = false,
                    drops : Bool = false, drag_out : Bool = false, colors : Bool = false,
-                   @max_height : Int32? = nil, key_map : KeyMap? = nil, @host : Host? = nil)
+                   pastes : Array(String) = [] of String, @max_height : Int32? = nil,
+                   key_map : KeyMap? = nil, @host : Host? = nil)
       @session = Session.new(@output, alt_screen: @alt_screen, input: @input, mouse: @mouse, drag: @drag,
         hover: @hover, focus: focus,
-        drops: drops, drag_out: drag_out, colors: colors, max_height: @max_height)
+        drops: drops, drag_out: drag_out, colors: colors, pastes: pastes, max_height: @max_height)
       @status = Status.new(@output, Term.tty?(@output))
       @model = key_map.wrap(@model) if key_map
     end
@@ -196,6 +201,7 @@ module TUIUtil
 
     # Returns the next message. Those that already wait come before the frame, so that a burst is drawn once.
     private def next_message(renderer : Renderer) : Msg
+      @session.clipboard.take.try { |msg| return msg }
       if (stale = @stale) && Time.instant - stale < FRAME_WAIT
         select
         when msg = @channel.receive
@@ -229,13 +235,30 @@ module TUIUtil
     # other messages that arrived meanwhile.
     private def await_answer(locator : MouseLocator) : Array(Msg)
       others = [] of Msg
-      while locator.asking? || @session.queries.pending?
-        case msg = @channel.receive
-        when Queries::Reply, Queries::LateMsg
-          query_answer(msg).try { |answer| others << answer }
-        when CursorMsg     then locator.reset
-        when CursorLateMsg then locator.give_up(msg.question)
-        else                    others << msg
+      clipboard = @session.clipboard
+      # The clipboard's answer has no time limit of its own, since the terminal may have asked the user.
+      deadline = Time.instant + Queries::PATIENCE
+      loop do
+        while answer = clipboard.take
+          others << answer
+        end
+        break unless locator.asking? || @session.queries.pending? || clipboard.pending?
+        left = clipboard.pending? ? Math.max(deadline - Time.instant, Time::Span.zero) : Queries::PATIENCE
+        select
+        when msg = @channel.receive
+          case msg
+          when Queries::Reply, Queries::LateMsg
+            query_answer(msg).try { |answer| others << answer }
+            deadline = Time.instant + Queries::PATIENCE
+          when Clipboard::Report
+            clipboard.receive(msg.body)
+            deadline = Time.instant + Queries::PATIENCE
+          when CursorMsg     then locator.reset
+          when CursorLateMsg then locator.give_up(msg.question)
+          else                    others << msg
+          end
+        when timeout(left)
+          clipboard.give_up
         end
       end
       others
@@ -275,7 +298,7 @@ module TUIUtil
     private def loop_messages(renderer : Renderer, locator : MouseLocator) : Symbol
       loop do
         msg = next_message(renderer)
-        msg = drag_drop(msg) || next
+        msg = exchange(msg) || next
         case msg
         when QuitMsg      then return :quit
         when InterruptMsg then return :interrupt
@@ -305,9 +328,6 @@ module TUIUtil
           next
         when Status::Request
           msg.perform(@status)
-          next
-        when AskClipboardMsg
-          ask_clipboard
           next
         when Queries::Request
           if @session.tty
@@ -351,20 +371,23 @@ module TUIUtil
       msg
     end
 
-    # Handles what concerns only the drag protocol and returns what the model should hear.
-    private def drag_drop(msg : Msg) : Msg?
+    # Handles what concerns only the drag and clipboard protocols and returns what the model should hear.
+    private def exchange(msg : Msg) : Msg?
       case msg
-      when DragDrop::Report  then @session.drag_drop.receive(msg.body)
-      when DragDrop::Request then msg.perform(@session.drag_drop) if @session.tty
-      else                        msg
+      when DragDrop::Report   then @session.drag_drop.receive(msg.body)
+      when DragDrop::Request  then msg.perform(@session.drag_drop) if @session.tty
+      when Clipboard::Report  then clipboard(&.receive(msg.body))
+      when Clipboard::Request then clipboard { |client| msg.perform(client) }
+      when AskClipboardMsg    then clipboard(&.ask)
+      else                         msg
       end
     end
 
-    private def ask_clipboard : Nil
-      return unless @session.tty
-      @parser.expect_clipboard = true
-      @output << Clipboard::ASK
-      @output.flush
+    # Yields the clipboard, whose answers `#next_message` takes.
+    private def clipboard(& : Clipboard::Client ->) : Nil
+      yield @session.clipboard
+      # The first request asks whether the terminal speaks the protocol.
+      time_queries
     end
 
     private def trap_suspend : Nil

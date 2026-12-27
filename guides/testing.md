@@ -62,7 +62,8 @@ your own.
 
 Commands have their usual effects: `Clipboard.copy_cmd` changes your clipboard.
 
-No terminal answers questions: send a `ColorsMsg` or `ModeMsg` yourself.
+No terminal answers questions: send a `ColorsMsg`, `ModeMsg` or
+`ClipboardDataMsg` yourself.
 
 What a model asks of its program, such as `TUIUtil.print_above` or
 `TUIUtil.window_title`, is not carried out but kept in `requests`. `quit?` and
