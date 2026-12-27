@@ -9,7 +9,8 @@ module TUIUtil
     # Begins the terminal's answer to a clipboard request.
     CLIPBOARD_START         = "\e]52;"
     private DRAG_DROP_START = "\e]72;"
-    private COLOR_STARTS    = {"\e]10;", "\e]11;"}
+    # Begin the answers about colors and the clipboard.
+    private REPLY_STARTS = {"\e]10;", "\e]11;", CLIPBOARD_START, "\e]5522;"}
 
     CSI_FINALS = {
       'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
@@ -81,15 +82,11 @@ module TUIUtil
     # :nodoc:
     property? expect_cursor : Bool = false
 
-    # Whether the terminal was asked for its clipboard. Otherwise its reply is dropped.
-    # :nodoc:
-    property? expect_clipboard : Bool = false
-
     # :nodoc:
     # Set while the terminal may report drags.
     property? expect_drag_drop : Bool = false
 
-    # Whether answers to `Queries` are read. Otherwise they are dropped.
+    # Whether answers to `Queries` and about the clipboard are read. Otherwise they are dropped.
     # :nodoc:
     property? expect_replies : Bool = false
 
@@ -170,9 +167,7 @@ module TUIUtil
       case body
       when .starts_with?("72;")    then msgs << DragDrop::Report.new(body)
       when .starts_with?(/1[01];/) then msgs << Queries::Reply.new(body)
-      else
-        @expect_clipboard = false
-        Clipboard.parse(body).try { |text| msgs << ClipboardMsg.new(text) }
+      else                              msgs << Clipboard::Report.new(body)
       end
       j + 1
     end
@@ -277,9 +272,8 @@ module TUIUtil
         msgs << KeyMsg.new(Key.new("esc"))
         1
       else
-        if (@expect_clipboard && starts?(buf, i, CLIPBOARD_START)) ||
-           (@expect_drag_drop && starts?(buf, i, DRAG_DROP_START)) ||
-           (@expect_replies && COLOR_STARTS.any? { |start| starts?(buf, i, start) })
+        if (@expect_drag_drop && starts?(buf, i, DRAG_DROP_START)) ||
+           (@expect_replies && REPLY_STARTS.any? { |start| starts?(buf, i, start) })
           @reply = IO::Memory.new
           return 2
         end
