@@ -20,4 +20,4 @@ make check   # formatting
 make docs    # API docs
 ```
 
-After a change to a public type, run the specs of calamus and conchula too.
+After a change to a public type, run the specs of calamus too.

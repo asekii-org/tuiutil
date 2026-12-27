@@ -6,8 +6,6 @@ clipboard, layout arithmetic, and behaviours such as focus, selection and drag.
 It has no widgets: behaviours take messages and return results, and you draw
 what you like.
 
-[conchula](https://github.com/asekii-org/conchula) builds its widgets on it.
-
 ## Installation
 
 ```yaml
