@@ -2,19 +2,27 @@
 
 ## Layout
 
-| Path                      | Holds                                    |
-|---------------------------|------------------------------------------|
-| `src/tuiutil/program.cr`  | loop, messages, commands, hooks, `Host`  |
-| `src/tuiutil/renderer.cr` | drawing, line diff                       |
-| `src/tuiutil/key*.cr`     | input parser, keys, key map              |
-| `src/tuiutil/ansi/`       | scanner, SGR, color profiles, text width |
-| `src/tuiutil/term/`       | raw mode, size, terminal queries         |
-| `src/tuiutil/behaviours/` | one behaviour per file                   |
-| `src/tuiutil/style/`      | opt-in look, loaded by `tuiutil/style`   |
+| Path                       | Holds                                    |
+|----------------------------|------------------------------------------|
+| `src/tuiutil/program.cr`   | loop, messages, commands, hooks, `Host`  |
+| `src/tuiutil/renderer.cr`  | drawing, line diff                       |
+| `src/tuiutil/key*.cr`      | input parser, keys, key map              |
+| `src/tuiutil/ansi/`        | scanner, SGR, color profiles, text width |
+| `src/tuiutil/term/`        | raw mode, size, queries, `Session`       |
+| `src/tuiutil/clipboard.cr` | clipboard programs and OSC 52            |
+| `src/tuiutil/layout.cr`    | `Rect`, `Size`, `Axis`, `Layout`         |
+| `src/tuiutil/behaviours/`  | one behaviour per file                   |
+| `src/tuiutil/style/`       | opt-in look, loaded by `tuiutil/style`   |
 
 ## Rules
 
-- No widgets, panes or text editing here. The core never requires `style/`.
+- No widgets, panes or text editing here, only the state, arithmetic and
+  gestures they share. The core never requires `style/`.
+- Everything works inline and on the alternate screen: views count from their
+  own top left corner, and the caller gives their height.
+- A model that runs other models passes their `AskClipboardMsg` on to the
+  program and decides about `PrintMsg`, `ScreenMsg` and `SuspendMsg`, which act
+  on the whole terminal.
 - Behaviours never draw and never read the terminal. They are classes, since a
   struct returned by a getter is a copy. A `handle` returns an enum with
   `Ignored`, except `Keys#handle`, which returns the action.
@@ -39,7 +47,9 @@ make docs    # API docs
 - `spec/renderer_diff_spec.cr` compares random frames with a full drawing
   through vtutil's emulator; run it after every renderer change.
 - `shard.override.yml` (not in git) points dependencies at local checkouts.
-- After a change to a public type, run conchula's specs too: it aliases them in
-  `src/conchula/tui/core.cr` and `src/conchula/style.cr`.
+- After a change to a public type, run the specs of calamus and conchula too.
+  Their `TUI` modules include `TUIUtil` (`src/calamus/tui.cr`,
+  `src/conchula/tui/core.cr`), so a new type needs no alias there, but its name
+  can hide one of theirs. `src/conchula/style.cr` still aliases the style types.
 
 The code was split from conchula.
