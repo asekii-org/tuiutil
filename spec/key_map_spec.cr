@@ -48,22 +48,27 @@ describe "TUIUtil::Key.parse" do
   end
 end
 
+# The names of the keys *map* presses in place of *key*, or nil.
+private def replacement(map : TUIUtil::KeyMap, key : String) : Array(String)?
+  map[TUIUtil::Key.parse(key) || raise "unknown key #{key}"]?.try(&.map(&.to_s))
+end
+
 describe TUIUtil::KeyMap do
   it "presses the mapped keys in place of a key" do
     map = TUIUtil::KeyMap.parse(["ctrl+j=down", "s=: w enter", "q="])
-    map[Drive.key("ctrl+j").key]?.not_nil!.map(&.to_s).should eq(["down"])
-    map[Drive.key("s").key]?.not_nil!.map(&.to_s).should eq([":", "w", "enter"])
-    map[Drive.key("q").key]?.not_nil!.should be_empty
-    map[Drive.key("x").key]?.should be_nil
+    replacement(map, "ctrl+j").should eq(["down"])
+    replacement(map, "s").should eq([":", "w", "enter"])
+    replacement(map, "q").not_nil!.should be_empty
+    replacement(map, "x").should be_nil
   end
 
   it "maps the = key" do
-    TUIUtil::KeyMap.parse(["==enter"])[Drive.key("=").key]?.not_nil!.map(&.to_s).should eq(["enter"])
+    replacement(TUIUtil::KeyMap.parse(["==enter"]), "=").should eq(["enter"])
   end
 
   it "keeps the last entry for a key" do
     map = TUIUtil::KeyMap.parse(["j=down", "j=up"])
-    map[Drive.key("j").key]?.not_nil!.map(&.to_s).should eq(["up"])
+    replacement(map, "j").should eq(["up"])
   end
 
   it "reports entries without = or with unknown keys" do
@@ -79,16 +84,17 @@ describe TUIUtil::KeyMap do
 
   it "gives the model the mapped keys without mapping them again" do
     model = Recorder.new
-    mapped = TUIUtil::KeyMap.parse(["j=k", "k=j", "x=", "s=a b"]).wrap(model)
-    Drive.press(mapped, "j", "k", "x", "s", "z")
+    test = TUIUtil::Test.new(model, key_map: TUIUtil::KeyMap.parse(["j=k", "k=j", "x=", "s=a b"]))
+    test.press("j", "k", "x", "s", "z")
     model.keys.should eq(%w(k j a b z))
-    mapped.view.should eq("k j a b z")
+    test.screen.should eq("k j a b z")
   end
 
   it "stops at a key that ends the program" do
     model = Recorder.new
-    mapped = TUIUtil::KeyMap.parse(["s=a enter b"]).wrap(model)
-    mapped.update(Drive.key("s")).should eq(TUIUtil::QUIT)
+    test = TUIUtil::Test.new(model, key_map: TUIUtil::KeyMap.parse(["s=a enter b"]))
+    test.press("s")
+    test.quit?.should be_true
     model.keys.should eq(%w(a enter))
   end
 end

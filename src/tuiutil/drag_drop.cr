@@ -159,6 +159,8 @@ module TUIUtil
 
     # Asks the program to talk to the terminal about a drag.
     class Request < Msg
+      include HostRequest
+
       # :nodoc:
       def initialize(@action : Client -> Msg?)
       end

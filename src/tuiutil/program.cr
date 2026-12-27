@@ -3,6 +3,11 @@ module TUIUtil
   abstract class Msg
   end
 
+  # Marks messages that ask something of the program; the model never gets them.
+  # :nodoc:
+  module HostRequest
+  end
+
   # A key the user pressed.
   class KeyMsg < Msg
     getter key : Key
@@ -112,6 +117,8 @@ module TUIUtil
   # Asks the program to print text above its inline frame; see `TUIUtil.print_above`.
   # :nodoc:
   class PrintMsg < Msg
+    include HostRequest
+
     getter text : String
 
     def initialize(@text : String)
@@ -121,6 +128,8 @@ module TUIUtil
   # Asks the program to change screens; see `TUIUtil.alt_screen`.
   # :nodoc:
   class ScreenMsg < Msg
+    include HostRequest
+
     getter? alt : Bool
 
     def initialize(@alt : Bool)
@@ -130,6 +139,7 @@ module TUIUtil
   # Asks the program to stop until the shell continues it; see `SUSPEND`.
   # :nodoc:
   class SuspendMsg < Msg
+    include HostRequest
   end
 
   # The screen row of the cursor, in answer to a query.
@@ -178,6 +188,8 @@ module TUIUtil
   #
   # *callback* receives whether the process exited successfully.
   class ExecMsg < Msg
+    include HostRequest
+
     getter argv : Array(String)
     getter callback : Proc(Bool, Msg?)
 

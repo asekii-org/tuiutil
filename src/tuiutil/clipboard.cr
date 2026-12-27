@@ -12,6 +12,7 @@ module TUIUtil
   # Asks the terminal for its clipboard. `Program` sends the request, and the
   # answer arrives as a `ClipboardMsg`. Many terminals refuse and stay silent.
   class AskClipboardMsg < Msg
+    include HostRequest
   end
 
   # Reads and writes the system clipboard, through the desktop's clipboard

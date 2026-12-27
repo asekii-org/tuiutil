@@ -23,6 +23,7 @@ For people and agents who change tuiutil itself.
 | `src/tuiutil/layout.cr`      | `Rect`, `Size`, `Axis`, `Layout`         |
 | `src/tuiutil/behaviours/`    | one behaviour per file                   |
 | `src/tuiutil/style/`         | opt-in look, loaded by `tuiutil/style`   |
+| `src/tuiutil/spec.cr`        | opt-in `Test`, loaded by `tuiutil/spec`  |
 
 ## Program
 
@@ -31,6 +32,8 @@ For people and agents who change tuiutil itself.
 - `Program` takes `key_map` and `host` as arguments; there is no global state.
 - `KeyMap#wrap` wraps the model and is no hook, since one key can expand to
   several messages and hosts run the model without the program's loop.
+- A message that asks something of the program includes `HostRequest`, which keeps
+  it from the model in `Test`. A new one needs a branch in `Program` as well.
 
 ## Renderer
 
