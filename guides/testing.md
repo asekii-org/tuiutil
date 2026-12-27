@@ -21,18 +21,18 @@ end
 
 ## Input
 
-| Method                           | Sends                                              |
-|----------------------------------|----------------------------------------------------|
+| Method                           | Sends                                                |
+|----------------------------------|------------------------------------------------------|
 | `press("ctrl+s", "g g")`         | keys, named as in [key bindings](input.md#key-names) |
-| `type("hello\n")`                | the characters of a text                           |
-| `paste(text)`                    | a paste                                            |
-| `click(x, y)`, `click("text")`   | a click on a cell, or on text the screen shows     |
-| `drag({0, 0}, {5, 2})`           | a press, a move and a release                      |
-| `move(x, y)`                     | a move of the pointer                              |
-| `wheel(notches, x, y)`           | turns of the wheel, down when positive             |
-| `resize(width, height)`, `focus` | a new size, or a change of focus                   |
-| `feed(bytes)`                    | raw bytes, as a terminal sends them                |
-| `send(msg)`                      | any message                                        |
+| `type("hello\n")`                | the characters of a text                             |
+| `paste(text)`                    | a paste                                              |
+| `click(x, y)`, `click("text")`   | a click on a cell, or on text the screen shows       |
+| `drag({0, 0}, {5, 2})`           | a press, a move and a release                        |
+| `move(x, y)`                     | a move of the pointer                                |
+| `wheel(notches, x, y)`           | turns of the wheel, down when positive               |
+| `resize(width, height)`, `focus` | a new size, or a change of focus                     |
+| `feed(bytes)`                    | raw bytes, as a terminal sends them                  |
+| `send(msg)`                      | any message                                          |
 
 Mouse positions count from the top left corner of the screen.
 
@@ -61,6 +61,8 @@ Each raises `Test::Failure` with the screen after 2 seconds, or a `timeout` of
 your own.
 
 Commands have their usual effects: `Clipboard.copy_cmd` changes your clipboard.
+
+No terminal answers questions: send a `ColorsMsg` or `ModeMsg` yourself.
 
 What a model asks of its program, such as `TUIUtil.print_above` or
 `TUIUtil.window_title`, is not carried out but kept in `requests`. `quit?` and

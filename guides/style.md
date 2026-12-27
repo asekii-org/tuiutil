@@ -69,6 +69,14 @@ Change single roles with `copy_with`:
 theme = theme.copy_with(border: theme.border.copy_with(focus: theme.accent.tertiary))
 ```
 
+To match the terminal, choose or derive a theme when it tells its
+[colors](program.md#asking-the-terminal):
+
+```crystal
+when TUIUtil::ColorsMsg
+  @theme = msg.dark? ? DARK : LIGHT
+```
+
 ## Focus and drop rings
 
 Draw both with the same style, and let a drop target win over the focus:

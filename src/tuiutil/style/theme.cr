@@ -117,13 +117,7 @@ module TUIUtil
 
     # Returns `true` if the text is lighter than the background.
     def dark? : Bool
-      Theme.luma(surface.base) < Theme.luma(text.base)
-    end
-
-    # :nodoc:
-    def self.luma(color : Color) : Float64
-      r, g, b = color.rgb
-      0.299 * r + 0.587 * g + 0.114 * b
+      surface.base.luma < text.base.luma
     end
 
     private def self.color(value : Color | String) : Color
@@ -136,8 +130,8 @@ module TUIUtil
     private def self.readable(background : Color, a : Color, b : Color) : Color
       # The one that differs more in brightness from the background. Above the method, this comment would break
       # `crystal docs`: the body of a `record` goes through a macro.
-      luma = luma(background)
-      (luma(a) - luma).abs >= (luma(b) - luma).abs ? a : b
+      luma = background.luma
+      (a.luma - luma).abs >= (b.luma - luma).abs ? a : b
     end
   end
 end

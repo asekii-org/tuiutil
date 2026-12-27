@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.7.0] - 2026-12-27
+
+### Added
+
+- add a test harness for models
+- tell models the terminal's colors and modes
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

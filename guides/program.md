@@ -48,6 +48,7 @@ returns a message for `update`, or `nil`.
 | `TUIUtil.window_title(text)` | sets the window title, `nil` restores it   |
 | `TUIUtil.progress(percent)`  | shows progress in the tab or taskbar       |
 | `TUIUtil.notify(text)`       | shows a desktop notification               |
+| `TUIUtil.ask_mode(mode)`     | asks what the terminal supports            |
 
 `Program#send` hands a message to a running program from another fiber.
 
@@ -62,19 +63,43 @@ A program draws inline, below the prompt, unless `alt_screen: true` is set.
 Input works the same in both, and mouse positions count from the top left
 corner of the view.
 
-| Option of `Program.new` | Effect                                             |
-|-------------------------|----------------------------------------------------|
-| `alt_screen: true`      | draws on the alternate screen                      |
-| `max_height:`           | limits the rows of an inline view                  |
-| `mouse: true`           | reports presses, releases and the wheel            |
-| `drag: true`            | also reports motion with a button held             |
-| `hover: true`           | also reports motion without a button               |
-| `focus: true`           | sends `FocusMsg` when the terminal's focus changes |
-| `drops: true`           | takes [drops](drag-and-drop.md) from other windows |
-| `drag_out: true`        | offers [drags](drag-and-drop.md) to other windows  |
-| `key_map:`              | [remaps keys](input.md#remapping-keys)             |
+| Option of `Program.new` | Effect                                              |
+|-------------------------|-----------------------------------------------------|
+| `alt_screen: true`      | draws on the alternate screen                       |
+| `max_height:`           | limits the rows of an inline view                   |
+| `mouse: true`           | reports presses, releases and the wheel             |
+| `drag: true`            | also reports motion with a button held              |
+| `hover: true`           | also reports motion without a button                |
+| `focus: true`           | sends `FocusMsg` when the terminal's focus changes  |
+| `drops: true`           | takes [drops](drag-and-drop.md) from other windows  |
+| `drag_out: true`        | offers [drags](drag-and-drop.md) to other windows   |
+| `colors: true`          | sends the terminal's [colors](#asking-the-terminal) |
+| `key_map:`              | [remaps keys](input.md#remapping-keys)              |
 
 `drag` and `hover` need `mouse`.
+
+## Asking the terminal
+
+With `colors: true` the model gets a `ColorsMsg` at start and whenever the
+terminal's colors change, as when the desktop turns dark. It carries the
+`background`, the `text` color if known, and `dark?`. Terminals that do not tell
+their colors send none, so start with a default.
+
+```crystal
+def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+  @dark = msg.dark? if msg.is_a?(TUIUtil::ColorsMsg)
+  nil
+end
+
+TUIUtil::Program.new(model, colors: true).run
+```
+
+`TUIUtil.ask_mode` asks about one of the terminal's private modes, such as 2026
+for synchronized output. A `ModeMsg` always answers. Its `supported?` is false
+when the terminal does not know the mode or stays silent for half a second.
+
+A program that ends or hands over the terminal waits up to half a second for
+open answers, so that they do not end up in the shell.
 
 ## Cursor and pointer
 
@@ -112,7 +137,8 @@ A program run by a `Host` does not call them.
 
 A model that runs other models:
 
-- passes their `AskClipboardMsg` and `DragDrop::Request` on to the program,
+- passes their `AskClipboardMsg`, `DragDrop::Request` and `Queries::Request` on to
+  the program,
 - decides whether to pass on `Status::Request`, which changes the title,
   progress or notifications of the whole terminal,
 - moves their `text_cursor` with `TextCursor#offset`,
@@ -130,3 +156,6 @@ TUIUtil::Session.open(mouse: true) do |session|
   session.each_message { |msg| break if msg.to_s == "q" }
 end
 ```
+
+It takes the same options for input and colors. `session.queries.ask_mode` asks
+about a mode; without a time limit, so a silent terminal gives no `ModeMsg`.
