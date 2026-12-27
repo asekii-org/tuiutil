@@ -1,7 +1,61 @@
 require "./spec_helper"
 require "vtutil/vt"
+require "file_utils"
 
 private alias Clipboard = TUIUtil::Clipboard
+# Stand-ins for `wl-copy` and `wl-paste`, which keep one type in files. No spec may touch the clipboard of the desktop it
+# runs on.
+private FAKES = {
+  "wl-copy" => <<-'SH',
+    #!/bin/sh
+    dir=${0%/*}; type=text/plain
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --type) type=$2; shift ;;
+        --primary) dir=$dir/primary ;;
+      esac
+      shift
+    done
+    /bin/mkdir -p "$dir"; printf %s "$type" > "$dir/type"; exec /bin/cat > "$dir/data"
+    SH
+  "wl-paste" => <<-'SH',
+    #!/bin/sh
+    dir=${0%/*}; list=; want=
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --type) want=$2; shift ;;
+        --list-types) list=1 ;;
+        --primary) dir=$dir/primary ;;
+      esac
+      shift
+    done
+    [ -f "$dir/type" ] || { echo "Nothing is copied" >&2; exit 1; }
+    read -r type < "$dir/type"
+    if [ "$list" ]; then
+      echo "$type"
+      [ "$type" = text/plain ] && echo UTF8_STRING
+      exit 0
+    fi
+    [ -z "$want" ] || [ "$want" = "$type" ] || [ "$want" = UTF8_STRING ] || exit 1
+    exec /bin/cat "$dir/data"
+    SH
+}
+
+# Runs the block with only *programs* on the path.
+private def with_programs(programs : Hash(String, String), &) : Nil
+  dir = File.tempname("tuiutil-spec")
+  Dir.mkdir(dir)
+  path = ENV["PATH"]?
+  begin
+    programs.each { |name, script| File.write(File.join(dir, name), script, perm: 0o755) }
+    ENV["PATH"] = dir
+    yield
+  ensure
+    ENV["PATH"] = path
+    FileUtils.rm_rf(dir)
+  end
+end
+
 private alias Event = VTUtil::Terminal::Event
 
 private TEXT = "text/plain"
@@ -56,7 +110,8 @@ private class Line
   def heard : Array(TUIUtil::Msg)
     msgs = [] of TUIUtil::Msg
     while msg = @client.take
-      msgs << msg
+      msg = msg.cmd.call if msg.is_a?(Clipboard::DesktopMsg)
+      msgs << msg if msg
     end
     msgs
   end
@@ -158,6 +213,7 @@ describe Clipboard::Client do
       image = Random.new(2).random_bytes(10_000)
       msg = desk.run(Clipboard.write_cmd({TEXT => "hi".to_slice, PNG => image, "x/none" => Bytes.empty}, primary: true))
       msg.first.as(TUIUtil::ClipboardWrittenMsg).error.should be_nil
+      msg.first.as(TUIUtil::ClipboardWrittenMsg).mimes.should eq [TEXT, PNG, "x/none"]
       desk.copied.size.should eq 1
       desk.copied.first.target.primary?.should be_true
       desk.copied.first.data.should eq({TEXT => "hi".to_slice, PNG => image, "x/none" => Bytes.empty})
@@ -210,16 +266,78 @@ describe Clipboard::Client do
     line.speaks.map(&.as(TUIUtil::ModeMsg).mode).should eq [5522]
   end
 
-  it "answers at once where the protocol is unknown" do
+  it "fails at once with neither the protocol nor a clipboard program" do
     line = Line.new
     line.run(Clipboard.read_cmd(TEXT))
     line.run(Clipboard.types_cmd)
     line.run(Clipboard.write_cmd({TEXT => "x"}))
-    data, types, written = line.speaks(false)
+    msgs = [] of TUIUtil::Msg
+    with_programs({} of String => String) { msgs = line.speaks(false) }
+    data, types, written = msgs
     data.as(TUIUtil::ClipboardDataMsg).error.should eq "ENOSYS"
     types.as(TUIUtil::ClipboardTypesMsg).error.should eq "ENOSYS"
     written.as(TUIUtil::ClipboardWrittenMsg).error.should eq "ENOSYS"
     line.client.pending?.should be_false
+  end
+
+  describe "with a clipboard program in place of the protocol" do
+    it "writes the first type and reads what there is" do
+      with_programs(FAKES) do
+        line = Line.new
+        image = Random.new(4).random_bytes(10_000)
+        line.run(Clipboard.write_cmd({PNG => image, TEXT => "x".to_slice}))
+        written = line.speaks(false).first.as(TUIUtil::ClipboardWrittenMsg)
+        written.error.should be_nil
+        written.mimes.should eq [PNG]
+
+        line.run(Clipboard.types_cmd)
+        line.run(Clipboard.read_cmd(PNG, TEXT))
+        types, data = line.heard
+        types.as(TUIUtil::ClipboardTypesMsg).mimes.should eq [PNG]
+        data.as(TUIUtil::ClipboardDataMsg).data.should eq({PNG => image})
+      end
+    end
+
+    it "finds text under another name, and keeps the primary selection apart" do
+      with_programs(FAKES) do
+        line = Line.new
+        line.run(Clipboard.write_cmd({TEXT => "héllo"}, primary: true))
+        line.speaks(false)
+        line.run(Clipboard.read_cmd(TEXT, primary: true))
+        line.run(Clipboard.read_cmd(TEXT))
+        primary, other = line.heard.map(&.as(TUIUtil::ClipboardDataMsg))
+        primary.text.should eq "héllo"
+        # An empty clipboard is no failure.
+        other.data.should be_empty
+        other.error.should be_nil
+      end
+    end
+
+    it "takes text from programs that know nothing else" do
+      with_programs({"pbpaste" => "#!/bin/sh\nprintf hi\n", "pbcopy" => "#!/bin/sh\nexec /bin/cat >/dev/null\n"}) do
+        line = Line.new
+        line.run(Clipboard.types_cmd)
+        line.run(Clipboard.read_cmd(PNG, TEXT))
+        line.run(Clipboard.write_cmd({PNG => "png", TEXT => "x"}))
+        line.run(Clipboard.write_cmd({PNG => "png"}))
+        types, data, written, failed = line.speaks(false)
+        types.as(TUIUtil::ClipboardTypesMsg).mimes.should eq [TEXT]
+        data.as(TUIUtil::ClipboardDataMsg).data.should eq({TEXT => "hi".to_slice})
+        written.as(TUIUtil::ClipboardWrittenMsg).mimes.should eq [TEXT]
+        failed.as(TUIUtil::ClipboardWrittenMsg).error.should eq "ENOSYS"
+      end
+    end
+
+    it "reads and writes plain text" do
+      with_programs(FAKES) do
+        Clipboard.write("a\nb\n").should be_true
+        Clipboard.read.should eq "a\nb\n"
+      end
+      with_programs({} of String => String) do
+        Clipboard.write("x").should be_false
+        Clipboard.read.should be_nil
+      end
+    end
   end
 
   it "falls back to OSC 52 for text, and takes one answer" do

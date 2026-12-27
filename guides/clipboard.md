@@ -32,14 +32,16 @@ see [Input](input.md).
 
 ## Images and other data
 
-These commands exchange any MIME type with the terminal, also over ssh. They
-need a terminal that speaks kitty's clipboard protocol, such as kitty.
+These commands exchange any MIME type with the terminal, also over ssh, if it
+speaks kitty's clipboard protocol. Elsewhere they use the desktop's clipboard
+program: `wl-copy` and `wl-paste`, or `xclip`. `xsel` and the programs of macOS
+know only text.
 
 | Command                 | Answer                                    |
 |-------------------------|-------------------------------------------|
 | `read_cmd("image/png")` | `ClipboardDataMsg`: `data`, `[]?`, `text` |
 | `types_cmd`             | `ClipboardTypesMsg`: `mimes`, `offers?`   |
-| `write_cmd(data)`       | `ClipboardWrittenMsg`                     |
+| `write_cmd(data)`       | `ClipboardWrittenMsg`: `mimes`            |
 
 ```crystal
 case msg
@@ -59,12 +61,14 @@ Every answer has an `error`, `nil` when all went well:
 
 | Error       | Meaning                                                    |
 |-------------|------------------------------------------------------------|
-| `ENOSYS`    | the terminal cannot do it                                  |
+| `ENOSYS`    | neither the terminal nor a clipboard program can do it     |
 | `EPERM`     | the user or the terminal's settings refused                |
 | `EINVAL`    | a MIME type is not valid, or no type was given             |
 | `ETIMEDOUT` | no answer came before the program handed over the terminal |
 
 - The terminal may ask the user before it answers a read, which can take long.
+- Clipboard programs take one type per copy. Put the most useful one first in
+  `write_cmd`; `mimes` tells which types arrived.
 - Each command takes `primary: true` for the primary selection.
 - A program that quits in the same `update` may do so before a write is sent. Quit
   on the `ClipboardWrittenMsg` instead.

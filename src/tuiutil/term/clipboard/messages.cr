@@ -17,8 +17,8 @@ module TUIUtil
   class ClipboardDataMsg < Msg
     # The data by MIME type; types the clipboard does not have are missing.
     getter data : Hash(String, Bytes)
-    # The POSIX name of what went wrong, such as `EPERM` for a refusal or `ENOSYS` for a terminal that cannot do it,
-    # or nil.
+    # The POSIX name of what went wrong, such as `EPERM` for a refusal or `ENOSYS` when neither the terminal nor a
+    # clipboard program can do it, or nil.
     getter error : String?
     # Whether the user pasted it, rather than the program asked for it.
     getter? pasted : Bool
@@ -54,10 +54,12 @@ module TUIUtil
 
   # Tells how a write with `Clipboard.write_cmd` went.
   class ClipboardWrittenMsg < Msg
-    # The POSIX name of what went wrong, or nil when the data is on the clipboard.
+    # The MIME types now on the clipboard; clipboard programs take only one of several.
+    getter mimes : Array(String)
+    # The POSIX name of what went wrong, or nil.
     getter error : String?
 
-    def initialize(@error : String? = nil)
+    def initialize(@mimes = [] of String, @error : String? = nil)
     end
   end
 
@@ -73,6 +75,17 @@ module TUIUtil
       # Carries the request out; *client* gets the answer.
       def perform(client : Client) : Nil
         @action.call(client)
+      end
+    end
+
+    # Asks for a call to `Desktop`, which waits for other programs and so runs outside the loop. *write* tells that the
+    # program must not end before it is done.
+    # :nodoc:
+    class DesktopMsg < Msg
+      getter cmd : Cmd
+      getter? write : Bool
+
+      def initialize(@cmd : Cmd, *, @write : Bool = false)
       end
     end
 

@@ -113,7 +113,8 @@ module TUIUtil
           msg = route(msg)
           yield msg if msg
           while answer = @clipboard.take
-            yield answer
+            answer = answer.cmd.call if answer.is_a?(Clipboard::DesktopMsg)
+            yield answer if answer
           end
         end
         @started

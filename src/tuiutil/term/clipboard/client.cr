@@ -4,7 +4,7 @@ require "random/secure"
 module TUIUtil
   module Clipboard
     # Holds one terminal's side of the clipboard: kitty's clipboard protocol (OSC 5522) where the terminal speaks it,
-    # and OSC 52 for text elsewhere.
+    # and OSC 52 for text elsewhere. Other data then goes through the desktop's clipboard program.
     #
     # `Session` owns it and `Program` uses it for the commands of `Clipboard`; a loop over `Session#each_message` calls
     # it directly. Answers arrive as messages.
@@ -18,9 +18,6 @@ module TUIUtil
       # this has to be a multiple of 3.
       private CHUNK_SIZE = 3072
 
-      private TEXT = "text/plain"
-      # The names text goes by in a list of types, besides `text/plain` with parameters.
-      private TEXT_NAMES = {TEXT, "UTF8_STRING", "STRING", "TEXT"}
       # Stands for the list of types. Reading it alone needs no permission.
       private TYPES = "."
       # Terminals honor the password of a paste only together with a name.
@@ -38,8 +35,10 @@ module TUIUtil
       private class Exchange
         getter purpose : Purpose
         getter data = {} of String => IO::Memory
+        # The types to write.
+        getter mimes : Array(String)
 
-        def initialize(@purpose : Purpose)
+        def initialize(@purpose : Purpose, @mimes : Array(String))
         end
 
         def add(mime : String, bytes : Bytes) : Nil
@@ -110,7 +109,10 @@ module TUIUtil
           if supported
             request(:data, mimes, primary)
           else
-            @answers << ClipboardDataMsg.new(error: "ENOSYS")
+            desktop do
+              data = Desktop.read(mimes, primary)
+              data ? ClipboardDataMsg.new(data) : ClipboardDataMsg.new(error: "ENOSYS")
+            end
           end
         end
       end
@@ -121,7 +123,10 @@ module TUIUtil
           if supported
             request(:types, [TYPES], primary)
           else
-            @answers << ClipboardTypesMsg.new(error: "ENOSYS")
+            desktop do
+              types = Desktop.types(primary)
+              types ? ClipboardTypesMsg.new(types) : ClipboardTypesMsg.new(error: "ENOSYS")
+            end
           end
         end
       end
@@ -129,14 +134,17 @@ module TUIUtil
       # Replaces the clipboard with *data*, by MIME type; a `ClipboardWrittenMsg` tells how it went.
       def write(data : Hash(String, Bytes), primary : Bool = false) : Nil
         unless valid?(data.keys)
-          @answers << ClipboardWrittenMsg.new("EINVAL")
+          @answers << ClipboardWrittenMsg.new(error: "EINVAL")
           return
         end
         when_known do |supported|
           if supported
             send_write(data, primary)
           else
-            @answers << ClipboardWrittenMsg.new("ENOSYS")
+            desktop(write: true) do
+              mime = Desktop.write(data, primary)
+              mime ? ClipboardWrittenMsg.new([mime]) : ClipboardWrittenMsg.new(error: "ENOSYS")
+            end
           end
         end
       end
@@ -241,9 +249,8 @@ module TUIUtil
       # one read.
       private def paste(offer : Offer) : Nil
         types = offer.types.to_s.scrub.split
-        text = types.any? { |type| text?(type) }
-        mime = @pastes.find { |wanted| types.includes?(wanted) || (wanted == TEXT && text) }
-        mime ||= TEXT if text
+        mime = @pastes.find { |wanted| Clipboard.offered(wanted, types) }
+        mime ||= TEXT if Clipboard.offered(TEXT, types)
         request(:paste, [mime], offer.primary?, PASTE_NAME, offer.password) if mime
       end
 
@@ -257,7 +264,7 @@ module TUIUtil
         in .types?
           @answers << ClipboardTypesMsg.new(error ? [] of String : exchange.text(TYPES).split, error)
         in .write?
-          @answers << ClipboardWrittenMsg.new(error)
+          @answers << ClipboardWrittenMsg.new(error ? [] of String : exchange.mimes, error)
         in .paste?
           if error
             @answers << ClipboardDataMsg.new(error: error, pasted: true)
@@ -267,6 +274,10 @@ module TUIUtil
             @answers << ClipboardDataMsg.new(exchange.bytes, pasted: true)
           end
         end
+      end
+
+      private def desktop(*, write : Bool = false, &action : -> Msg) : Nil
+        @answers << DesktopMsg.new(-> { action.call.as(Msg?) }, write: write)
       end
 
       # Calls *action* with whether the terminal speaks the protocol, once that is known.
@@ -285,12 +296,12 @@ module TUIUtil
 
       private def request(purpose : Purpose, mimes : Array(String), primary : Bool = false, name : String = @name,
                           password : String = @password) : Nil
-        send("type=read#{opening(purpose, primary, name, password)}", mimes.join(' ').to_slice)
+        send("type=read#{opening(purpose, mimes, primary, name, password)}", mimes.join(' ').to_slice)
         @output.flush
       end
 
       private def send_write(data : Hash(String, Bytes), primary : Bool) : Nil
-        send("type=write#{opening(:write, primary, @name, @password)}")
+        send("type=write#{opening(:write, data.keys, primary, @name, @password)}")
         data.each do |mime, bytes|
           keys = "type=wdata:mime=#{Base64.strict_encode(mime)}"
           # Empty data takes a packet as well, or its type would be missing.
@@ -306,9 +317,10 @@ module TUIUtil
       end
 
       # Opens an exchange and returns the keys that begin it.
-      private def opening(purpose : Purpose, primary : Bool, name : String, password : String) : String
+      private def opening(purpose : Purpose, mimes : Array(String), primary : Bool, name : String,
+                          password : String) : String
         id = "#{@prefix}-#{@count += 1}"
-        @exchanges[id] = Exchange.new(purpose)
+        @exchanges[id] = Exchange.new(purpose, mimes)
         String.build do |io|
           io << ":id=" << id
           io << ":loc=primary" if primary
@@ -328,10 +340,6 @@ module TUIUtil
       # Whether *mimes* names types that can stand in a list.
       private def valid?(mimes : Array(String)) : Bool
         !mimes.empty? && mimes.all? { |mime| !mime.empty? && mime.each_char.all? { |char| '!' <= char <= '~' } }
-      end
-
-      private def text?(mime : String) : Bool
-        TEXT_NAMES.includes?(mime) || mime.starts_with?("text/plain;")
       end
 
       private def decode(value : String?) : String

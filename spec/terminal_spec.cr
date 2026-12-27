@@ -1,5 +1,6 @@
 require "./spec_helper"
 require "vtutil/vt"
+require "file_utils"
 
 # Keys come from the controlling terminal, and suspending stops a whole process group. So these specs run their own
 # binary again on a pty: with `VARIABLE` set it is one of the programs below instead of the specs.
@@ -73,7 +74,7 @@ private module App
       when TUIUtil::PasteMsg            then App.report("paste #{msg.text}")
       when TUIUtil::ClipboardMsg        then App.report("text #{msg.text}")
       when TUIUtil::ClipboardDataMsg    then App.report("data #{msg.text.inspect} #{msg.error.inspect}")
-      when TUIUtil::ClipboardWrittenMsg then App.report("written #{msg.error.inspect}")
+      when TUIUtil::ClipboardWrittenMsg then App.report("written #{msg.mimes} #{msg.error.inspect}")
       when TUIUtil::KeyMsg
         case msg.to_s
         when "r" then return TUIUtil::Clipboard.read_cmd("text/plain")
@@ -185,8 +186,11 @@ private class Screen
   @written = IO::Memory.new
 
   # With *answers* a terminal emulator answers the program.
-  def self.open(name : String, *, job : Bool = false, answers : Bool = false, & : Screen ->) : Nil
-    screen = new(name, job, answers)
+  #
+  # The program finds other programs only in the directory *path*, and so not the desktop's clipboard.
+  def self.open(name : String, *, job : Bool = false, answers : Bool = false, path : String = "/nonexistent",
+                & : Screen ->) : Nil
+    screen = new(name, job, answers, path)
     begin
       yield screen
     ensure
@@ -194,11 +198,11 @@ private class Screen
     end
   end
 
-  def initialize(name : String, @job : Bool, answers : Bool)
+  def initialize(name : String, @job : Bool, answers : Bool, path : String)
     program = Process.executable_path || raise "no path to the spec binary"
-    command, args = job ? {"bash", ["-mc", JOB, program]} : {program, [] of String}
+    command, args = job ? {Process.find_executable("bash") || "bash", ["-mc", JOB, program]} : {program, [] of String}
     @pty = Xpty::UnixPty.new(40, 10)
-    @process = @pty.spawn(command, args, env: {App::VARIABLE => name}, output: Process::Redirect::Pipe)
+    @process = @pty.spawn(command, args, env: {App::VARIABLE => name, "PATH" => path}, output: Process::Redirect::Pipe)
     if answers
       @emulator = VTUtil::Emulator.new(@terminal, VTUtil::Emulator::Options.new(read_clipboard: true)).tap(&.on_output { |bytes| type(String.new(bytes)) })
     end
@@ -426,7 +430,7 @@ describe "the terminal's clipboard" do
       screen.type("r")
       screen.wait_report(%(data "held" nil))
       screen.type("w")
-      screen.wait_report("written nil")
+      screen.wait_report(%(written ["text/plain"] nil))
       copied.should eq ["mine"]
       screen.type("a")
       screen.wait_report("text held")
@@ -452,6 +456,25 @@ describe "the terminal's clipboard" do
       screen.type("q")
       screen.wait_report("done")
     end
+  end
+
+  it "gets a copy through the desktop's program even when the program quits at once" do
+    dir = File.tempname("tuiutil-spec")
+    Dir.mkdir(dir)
+    File.write(File.join(dir, "wl-paste"), "#!/bin/sh\nexit 1\n", perm: 0o755)
+    File.write(File.join(dir, "wl-copy"), "#!/bin/sh\n/bin/sleep 0.1\n/bin/cat > \"${0%/*}/copied\"\n", perm: 0o755)
+    Screen.open("clipboard", path: dir) do |screen|
+      screen.wait_written("drawn")
+      screen.type("w")
+      screen.wait_written("\e[?5522$p")
+      screen.type("q")
+      sleep 20.milliseconds
+      screen.type("\e[?5522;0$y\e[?62c")
+      screen.wait_report("done")
+      File.read(File.join(dir, "copied")).should eq "mine"
+    end
+  ensure
+    FileUtils.rm_rf(dir) if dir
   end
 
   it "leaves no late answer to the shell" do
