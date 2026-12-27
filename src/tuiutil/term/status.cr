@@ -39,6 +39,8 @@ module TUIUtil
   class Status
     # Asks the program to change its status.
     class Request < Msg
+      include HostRequest
+
       # :nodoc:
       def initialize(@action : Status -> Nil)
       end
