@@ -78,6 +78,15 @@ selection.cursor # the current index, or nil
 selection.marked # the marked indexes
 ```
 
+Page up and page down move by `Selection#page` items once it is set. Leave it
+at 0 when a `Scroll` gets the same keys. With a limit above 1, shift and a moving
+key marks the items passed, and `Selection#extend_to` does so for a click:
+
+```crystal
+selection.page = @rows
+msg.shift? ? selection.extend_to(row) : selection.move_to(row)
+```
+
 *limit* is 0 for no marks, 1 for a mark that moves, and `Int32::MAX` for any
 number. A block given to `new` tells which items are enabled.
 
