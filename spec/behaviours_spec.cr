@@ -31,6 +31,14 @@ describe TUIUtil::Regions do
     regions.clear
     regions.at(0, 0).should be_nil
   end
+
+  it "returns the rectangle last added for a part" do
+    regions = TUIUtil::Regions(Symbol).new
+    regions.add(:page, 0, 0, 10, 5)
+    regions.add(:page, TUIUtil::Rect.new(1, 1, 2, 2))
+    regions.rect(:page).should eq TUIUtil::Rect.new(1, 1, 2, 2)
+    regions.rect(:dialog).should be_nil
+  end
 end
 
 describe TUIUtil::Press do
@@ -169,6 +177,21 @@ describe TUIUtil::Focus do
     focus.release.should be_true
     focus.current.should eq :b
     focus.release.should be_false
+  end
+
+  it "moves to the nearest item on a side" do
+    regions = TUIUtil::Regions(Symbol).new
+    regions.add(:list, 0, 0, 10, 10)
+    regions.add(:scrollbar, 10, 0, 1, 10)
+    regions.add(:page, 11, 0, 20, 10)
+    focus = TUIUtil::Focus.new([:list, :page, :hidden])
+    focus.move(:right) { |item| regions.rect(item) }.moved?.should be_true
+    focus.current.should eq :page
+    focus.move(:right) { |item| regions.rect(item) }.stayed?.should be_true
+    focus.trap([:page])
+    focus.move(:left) { |item| regions.rect(item) }.stayed?.should be_true
+    focus.blur
+    focus.move(:left) { |item| regions.rect(item) }.stayed?.should be_true
   end
 end
 

@@ -9,22 +9,29 @@ module TUIUtil
   # regions.at(3, 0) # => :save
   # ```
   class Regions(T)
-    private record Region(T), id : T, x : Int32, y : Int32, width : Int32, height : Int32 do
-      def covers?(cx : Int32, cy : Int32) : Bool
-        x <= cx < x + width && y <= cy < y + height
-      end
-    end
+    private record Region(T), id : T, rect : Rect
 
     @regions = [] of Region(T)
 
     # Adds the rectangle of *id*; it covers those added before.
     def add(id : T, x : Int32, y : Int32, width : Int32, height : Int32) : Nil
-      @regions << Region(T).new(id, x, y, width, height)
+      add(id, Rect.new(x, y, width, height))
+    end
+
+    # :ditto:
+    def add(id : T, rect : Rect) : Nil
+      @regions << Region(T).new(id, rect)
+    end
+
+    # Returns the rectangle last added for *id*, or nil.
+    def rect(id : T) : Rect?
+      @regions.reverse_each { |region| return region.rect if region.id == id }
+      nil
     end
 
     # Returns the part at column *x* and row *y*, or nil.
     def at(x : Int32, y : Int32) : T?
-      @regions.reverse_each { |region| return region.id if region.covers?(x, y) }
+      @regions.reverse_each { |region| return region.id if region.rect.contains?(x, y) }
       nil
     end
 
