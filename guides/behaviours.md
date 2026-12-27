@@ -84,8 +84,11 @@ key marks the items passed, and `Selection#extend_to` does so for a click:
 
 ```crystal
 selection.page = @rows
-msg.shift? ? selection.extend_to(row) : selection.move_to(row)
+msg.shift? || msg.alt? ? selection.extend_to(row) : selection.move_to(row)
 ```
+
+Take another modifier besides shift: kitty and other terminals keep clicks with
+shift for selecting text themselves.
 
 *limit* is 0 for no marks, 1 for a mark that moves, and `Int32::MAX` for any
 number. A block given to `new` tells which items are enabled.

@@ -88,7 +88,7 @@ module TUIUtil
     end
 
     # Moves the cursor to *index*, or to the nearest item that can have it, and marks the items from where it was, as
-    # for a click with shift.
+    # for a click with a modifier.
     #
     # Further calls change that range: items that are no longer in it get back the mark they had. Any other move or
     # mark ends it. A range beyond the limit is marked from its start, and with a limit below 2 nothing happens.
