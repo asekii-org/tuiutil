@@ -24,6 +24,7 @@ Needs Crystal 1.23.
 |-----------------|---------------------------------------------------------|
 | `tuiutil`       | program loop, input, renderer, ANSI helpers, behaviours |
 | `tuiutil/style` | colors, themes, borders, layout and tables for text     |
+| `tuiutil/spec`  | `Test`, which runs a model without a terminal in specs  |
 
 ```crystal
 require "tuiutil"
@@ -58,6 +59,7 @@ TUIUtil::Program.new(Picker.new(["one", "two", "three"])).run
 - [Style and themes](guides/style.md): styles, color roles, focus and drop rings
 - [Clipboard](guides/clipboard.md): copy and paste
 - [Drag and drop](guides/drag-and-drop.md): drags to and from other windows
+- [Testing](guides/testing.md): run models in specs, read the screen
 - [Internals](guides/internals.md): source layout and design, for contributors
 
 ## Development

@@ -15,4 +15,4 @@ check:              ## Check the formatting
 	$(CRYSTAL) tool format --check src spec
 
 docs:               ## Build the API reference
-	$(CRYSTAL) docs src/tuiutil.cr src/tuiutil/style.cr
+	$(CRYSTAL) docs src/tuiutil.cr src/tuiutil/style.cr src/tuiutil/spec.cr
