@@ -100,6 +100,10 @@ module TUIUtil
         @model.pointer_shape(x, y)
       end
 
+      def text_cursor : TextCursor?
+        @model.text_cursor
+      end
+
       def focused=(value : Bool) : Nil
         @model.focused = value
       end

@@ -33,13 +33,19 @@ private class Screen
     text
   end
 
-  def draw(view : String) : String
-    output(&.render(view))
+  def draw(view : String, cursor : TUIUtil::TextCursor? = nil) : String
+    output(&.render(view, cursor))
   end
 
-  # What the screen shows, styles and the cursor's row included. Its column depends on the line written last.
+  # Where the text cursor shows, nil while it is hidden.
+  def shown_cursor : {Int32, Int32}?
+    @terminal.cursor if @terminal.cursor_visible?
+  end
+
+  # What the screen shows, styles and the cursor's row included. Its column, and whether it waits to wrap,
+  # depend on the line written last.
   def picture : String
-    String.build { |io| @terminal.replay(io) }.gsub(/\e\[(\d+);\d+H/, "\e[\\1H")
+    String.build { |io| @terminal.replay(io) }.gsub(/\e\[(\d+);\d+H(\e\[\d+G[^\e]+)?/, "\e[\\1H")
   end
 
   def close : Nil
@@ -142,6 +148,103 @@ describe "TUIUtil::Renderer line updates" do
             full.renderer.invalidate
             full.draw(view)
             diffed.picture.should eq full.picture
+          end
+        end
+      end
+    end
+  end
+end
+
+describe "TUIUtil::Renderer text cursor" do
+  it "shows the cursor at its cell and in its shape" do
+    screen do |s|
+      s.output(&.start)
+      s.draw("one\ntwo\nthree", TUIUtil::TextCursor.new(2, 1, :bar))
+      s.shown_cursor.should eq({2, 1})
+      s.terminal.cursor_style.value.should eq TUIUtil::TextCursor::Shape::Bar.value
+    end
+  end
+
+  it "moves the cursor without drawing lines" do
+    screen do |s|
+      s.output(&.start)
+      s.draw("one\ntwo", TUIUtil::TextCursor.new(0, 0))
+      written = s.draw("one\ntwo", TUIUtil::TextCursor.new(1, 1))
+      written.should_not contain "one"
+      written.should_not contain "two"
+      s.shown_cursor.should eq({1, 1})
+    end
+  end
+
+  it "writes nothing when neither view nor cursor changed" do
+    screen do |s|
+      s.draw("one", TUIUtil::TextCursor.new(1, 0))
+      s.draw("one", TUIUtil::TextCursor.new(1, 0)).should eq ""
+    end
+  end
+
+  it "hides a cursor that is gone or outside the view" do
+    screen do |s|
+      s.output(&.start)
+      s.draw("one\ntwo", TUIUtil::TextCursor.new(0, 0))
+      s.draw("one\ntwo")
+      s.shown_cursor.should be_nil
+      {TUIUtil::TextCursor.new(0, 2), TUIUtil::TextCursor.new(-1, 0), TUIUtil::TextCursor.new(0, -1)}.each do |cursor|
+        s.draw("one\ntwo", cursor)
+        s.shown_cursor.should be_nil
+      end
+    end
+  end
+
+  it "puts the shape back on stop" do
+    screen do |s|
+      s.output(&.start)
+      s.draw("one", TUIUtil::TextCursor.new(0, 0, :bar))
+      s.output(&.stop(""))
+      s.terminal.cursor_style.default?.should be_true
+      s.terminal.cursor_visible?.should be_true
+    end
+  end
+
+  it "prints above the view from a shown cursor" do
+    screen do |s|
+      s.output(&.start)
+      s.draw("one\ntwo\nthree", TUIUtil::TextCursor.new(1, 0))
+      s.output(&.print_above("log"))
+      s.draw("one\ntwo\nthree", TUIUtil::TextCursor.new(1, 0))
+      (0..3).map { |row| s.terminal.row_text(row).rstrip }.should eq %w[log one two three]
+      s.shown_cursor.should eq({1, 1})
+    end
+  end
+
+  it "maps screen rows to view rows from a shown cursor" do
+    screen do |s|
+      s.output(&.start)
+      s.draw("one\ntwo\nthree", TUIUtil::TextCursor.new(0, 0))
+      s.output(&.ask_position)
+      s.renderer.cursor_at(s.terminal.cursor[1])
+      s.renderer.view_row(2).should eq 2
+    end
+  end
+
+  {false, true}.each do |alt_screen|
+    it "leaves the lines a full repaint shows#{" on the alternate screen" if alt_screen}" do
+      random = Random.new(11)
+      pieces = ["", "a", "\e[31mred\e[m", "日本語", "x" * 30, "\e[1mopen", "shut\e[m"]
+      screen(alt_screen: alt_screen) do |diffed|
+        screen(alt_screen: alt_screen) do |full|
+          {diffed, full}.each(&.output(&.start))
+          lines = Array.new(4) { pieces.sample(random) }
+          150.times do
+            lines = Array.new(random.rand(1..8)) { pieces.sample(random) } if random.rand(10) == 0
+            lines[random.rand(lines.size)] = pieces.sample(random) if random.next_bool
+            cursor = TUIUtil::TextCursor.new(random.rand(-1..21), random.rand(-1..8)) if random.rand(4) > 0
+            view = lines.join('\n')
+            diffed.draw(view, cursor)
+            full.renderer.invalidate
+            full.draw(view, cursor)
+            diffed.picture.should eq full.picture
+            diffed.shown_cursor.should eq full.shown_cursor
           end
         end
       end

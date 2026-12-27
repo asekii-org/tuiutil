@@ -248,6 +248,10 @@ module TUIUtil
     def pointer_shape(x : Int32, y : Int32) : VTUtil::PointerShape
       VTUtil::PointerShape::Default
     end
+
+    # Returns the text cursor to show on the view, or nil to hide it.
+    def text_cursor : TextCursor?
+    end
   end
 
   # Runs programs somewhere other than the terminal, such as in a pane of a session.
@@ -424,7 +428,7 @@ module TUIUtil
     end
 
     private def draw(renderer : Renderer) : Nil
-      renderer.render(@model.view)
+      renderer.render(@model.view, @model.text_cursor)
       @after_render.each(&.call)
     end
 

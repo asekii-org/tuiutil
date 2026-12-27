@@ -38,6 +38,13 @@ module TUIUtil
     # Text to print on the main screen once the alternate one is left.
     @above = [] of String
     @syncing = false
+    # The text cursor last asked for, shown or not.
+    @cursor : TextCursor? = nil
+    # The index in `@lines` and the column of the shown text cursor, nil while the cursor is hidden on the last line.
+    @spot : {Int32, Int32}? = nil
+    # The shape and colour the terminal's cursor has now.
+    @cursor_shape = TextCursor::Shape::Default
+    @cursor_color : Color? = nil
 
     getter? alt_screen : Bool
     # The most rows an inline frame takes; it loses lines at the top beyond that.
@@ -72,10 +79,20 @@ module TUIUtil
       @io.flush
     end
 
-    # Draws *view*, replacing the previous frame. Lines that stay the same are not written again.
-    def render(view : String) : Nil
+    # Draws *view*, replacing the previous frame, and shows *cursor* on it. Lines that stay the same are not written
+    # again. A cursor outside the lines shown stays hidden.
+    def render(view : String, cursor : TextCursor? = nil) : Nil
       cols, rows = Term.size(@io) || {0, 0}
-      return if view == @last_frame && cols == @cols && rows == @rows
+      if view == @last_frame && cols == @cols && rows == @rows
+        return if cursor == @cursor
+        synchronize do
+          @io << String.build do |io|
+            park(io, cols)
+            place(io, cursor)
+          end
+        end
+        return
+      end
       known = !@last_frame.nil?
       @last_frame = view
       lines = @profile.convert(view).split('\n')
@@ -97,6 +114,9 @@ module TUIUtil
       same_place = known && cols > 0 && cols == @cols && rows == @rows && dropped == @dropped &&
                    lines.size == @lines.size
       frame = same_place && closed && @closed ? changes(lines) : repaint(lines, cols, closed)
+      return if frame.empty? && cursor == @cursor
+      # Parking measures the previous frame, so it comes before the new one is stored.
+      parked = String.build { |io| park(io, cols) }
       # A frame of another height may have scrolled the screen.
       forget_position if lines.size != @lines.size || cols != @cols
       @dropped = dropped
@@ -104,8 +124,9 @@ module TUIUtil
       @closed = closed
       @cols = cols
       @rows = rows
-      return if frame.empty?
-      synchronize { @io << frame }
+      synchronize do
+        @io << parked << frame << String.build { |io| place(io, cursor) }
+      end
     end
 
     # Prints *text* above the inline frame, where it scrolls away with the terminal's history, and draws the frame
@@ -116,11 +137,12 @@ module TUIUtil
         return
       end
       frame = @last_frame
+      cursor = @cursor
       synchronize do
         @io << String.build { |io| write_above(io, text) }
         @lines = [] of String
         invalidate
-        render(frame) if frame
+        render(frame, cursor) if frame
       end
     end
 
@@ -138,6 +160,7 @@ module TUIUtil
       @io << @keys_on << HIDE_CURSOR
       @lines = [] of String
       @dropped = 0
+      @spot = nil
       invalidate
       flush_above unless on
       @io.flush
@@ -165,8 +188,11 @@ module TUIUtil
           @io << "\r\n"
         end
       end
+      @io << String.build { |io| restyle(io, TextCursor::Shape::Default, nil) }
       @io << PASTE_OFF << SHOW_CURSOR
       @io.flush
+      @cursor = nil
+      @spot = nil
       @lines.clear
       invalidate
     end
@@ -183,7 +209,7 @@ module TUIUtil
     # :nodoc:
     def ask_position : Nil
       cols = Term.size(@io).try(&.[0]) || 0
-      @asked = Renderer.rows(@lines, @cols, cols) - 1
+      @asked = Renderer.rows(@lines, @cols, cols) - 1 - rows_below(cols)
       @io << CURSOR_ASK
       @io.flush
     end
@@ -219,7 +245,9 @@ module TUIUtil
 
     # Clears the previous frame and leaves the cursor where it began.
     private def clear(io : IO) : Nil
-      rewind(io, Term.size(@io).try(&.[0]) || 0)
+      cols = Term.size(@io).try(&.[0]) || 0
+      park(io, cols)
+      rewind(io, cols)
       io << CLEAR_LINE << CLEAR_BELOW
     end
 
@@ -265,6 +293,58 @@ module TUIUtil
         end
         move(io, at, last)
       end
+    end
+
+    # Hides a shown text cursor and moves it back to the last line, where drawing starts, now that the terminal is
+    # *cols* wide.
+    private def park(io : IO, cols : Int32) : Nil
+      return unless @spot
+      io << HIDE_CURSOR
+      move(io, 0, rows_below(cols))
+      @spot = nil
+    end
+
+    # Shows *cursor* on the frame just drawn, from the last line.
+    private def place(io : IO, cursor : TextCursor?) : Nil
+      @cursor = cursor
+      return unless cursor
+      line = cursor.y - @dropped
+      return unless cursor.x >= 0 && 0 <= line < @lines.size
+      column = @cols > 0 ? Math.min(cursor.x, @cols - 1) : cursor.x
+      move(io, @lines.size - 1, line)
+      io << '\r'
+      io << "\e[" << column << 'C' if column > 0
+      restyle(io, cursor.shape, cursor.color)
+      io << SHOW_CURSOR
+      @spot = {line, column}
+    end
+
+    # Gives the terminal's cursor *shape* and *color*, nil being the terminal's own colour.
+    private def restyle(io : IO, shape : TextCursor::Shape, color : Color?) : Nil
+      return unless @sync
+      if shape != @cursor_shape
+        io << "\e[" << shape.value << " q"
+        @cursor_shape = shape
+      end
+      return if color == @cursor_color || @profile < Ansi::Profile::ANSI
+      if color
+        io << "\e]12;#"
+        color.rgb.each { |part| io << part.to_s(16).rjust(2, '0') }
+        io << "\e\\"
+      else
+        io << "\e]112\e\\"
+      end
+      @cursor_color = color
+    end
+
+    # Returns how many rows the last one of the frame is below the cursor, now that the terminal is *cols* wide.
+    private def rows_below(cols : Int32) : Int32
+      return 0 unless spot = @spot
+      line, column = spot
+      rows = Renderer.rows(@lines[line..], @cols, cols) - 1
+      return rows unless 0 < cols < @cols
+      # The cursor's own line may have wrapped, with the cursor on one of its later rows.
+      rows - Math.min(column // cols, Renderer.rows(@lines[line, 1], @cols, cols) - 1)
     end
 
     # Moves the cursor from line *from* to line *to*.
