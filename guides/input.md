@@ -15,9 +15,11 @@ Input reaches `Model#update` as messages.
 | `MouseMsg`  | `x`, `y`, `button`, modifiers, `press?`, `release?`, `motion?`, `wheel?` |
 | `ResizeMsg` | `width`, `height`                                                        |
 | `FocusMsg`  | `focused?`                                                               |
+| `ColorsMsg` | `background`, `text`, `dark?`                                            |
 
 Mouse messages need `mouse: true`, and focus messages `focus: true`, on the
-[program](program.md#inline-and-full-screen).
+[program](program.md#inline-and-full-screen). `ColorsMsg` needs
+[`colors: true`](program.md#asking-the-terminal).
 
 ## Key names
 

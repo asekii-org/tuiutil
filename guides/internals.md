@@ -17,7 +17,7 @@ For people and agents who change tuiutil itself.
 | `src/tuiutil/text_cursor.cr` | place, shape and color of the cursor     |
 | `src/tuiutil/key*.cr`        | input parser, keys, key map              |
 | `src/tuiutil/ansi/`          | scanner, SGR, color profiles, text width |
-| `src/tuiutil/term/`          | raw mode, size, `Session`, `Status`      |
+| `src/tuiutil/term/`          | raw mode, size, `Session`, `Status`, `Queries` |
 | `src/tuiutil/clipboard.cr`   | clipboard programs and OSC 52            |
 | `src/tuiutil/drag_drop.cr`   | desktop drags, OSC 72                    |
 | `src/tuiutil/layout.cr`      | `Rect`, `Size`, `Axis`, `Layout`         |
@@ -34,6 +34,15 @@ For people and agents who change tuiutil itself.
   several messages and hosts run the model without the program's loop.
 - A message that asks something of the program includes `HostRequest`, which keeps
   it from the model in `Test`. A new one needs a branch in `Program` as well.
+
+## Queries
+
+- Every question ends with a request for the device attributes, which all
+  terminals answer in order. What is unanswered by then never will be.
+- Answers must be read before the terminal changes hands, or the shell takes them
+  for typed text. `Program` does so in `await_answer`, `Session` in `drain`.
+- The parser drops answers unless `expect_replies` is set. OSC answers are
+  buffered apart, since a split one would be flushed as typed keys.
 
 ## Renderer
 
