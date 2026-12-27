@@ -169,7 +169,7 @@ module TUIUtil
         draw(renderer)
         reason = loop_messages(renderer, locator)
       ensure
-        await_answer(locator)
+        await_answer(locator).each { |msg| finish(msg) }
         @done = true
         Signal::WINCH.reset
         Signal::INT.reset
@@ -182,6 +182,11 @@ module TUIUtil
         @on_stop.each(&.call)
       end
       reason
+    end
+
+    # Completes a write to the clipboard, which would be lost when the program ends.
+    private def finish(msg : Msg) : Nil
+      msg.cmd.call if msg.is_a?(Clipboard::DesktopMsg) && msg.write?
     end
 
     private def draw(renderer : Renderer) : Nil
@@ -306,6 +311,9 @@ module TUIUtil
         when FailureMsg   then raise msg.error
         when BatchMsg
           msg.cmds.each { |c| execute(c) }
+          next
+        when Clipboard::DesktopMsg
+          execute(msg.cmd)
           next
         when ExecMsg
           catch_up(renderer)

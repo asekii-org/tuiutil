@@ -5,55 +5,40 @@ module TUIUtil
   # program or else through the terminal.
   #
   # Text goes everywhere. `.read_cmd`, `.types_cmd` and `.write_cmd` handle any
-  # MIME type, in terminals that speak kitty's clipboard protocol; elsewhere
-  # their answer has the error `ENOSYS`. Each sends a `Request`, which a model
-  # that runs other models passes on to the program.
+  # MIME type, through terminals that speak kitty's clipboard protocol and
+  # elsewhere through the desktop's clipboard program. Without either their
+  # answer has the error `ENOSYS`. Each sends a `Request`, which a model that
+  # runs other models passes on to the program.
   module Clipboard
     # Sequence that asks the terminal for its clipboard.
     ASK = "\e]52;c;?\a"
 
-    private WRITE_COMMANDS = {
-      {"wl-copy", [] of String},
-      {"xclip", ["-in", "-selection", "clipboard"]},
-      {"xsel", ["--input", "--clipboard"]},
-      {"pbcopy", [] of String},
-    }
-
-    private READ_COMMANDS = {
-      {"wl-paste", ["--no-newline"]},
-      {"xclip", ["-out", "-selection", "clipboard"]},
-      {"xsel", ["--output", "--clipboard"]},
-      {"pbpaste", [] of String},
-    }
-
-    # One at a time keeps a paste from reading before an earlier copy lands.
-    @@lock = Mutex.new
+    private TEXT = "text/plain"
+    # The names text goes by in a list of types, besides `text/plain` with parameters; those that promise UTF-8 first.
+    private TEXT_NAMES = {"text/plain;charset=utf-8", "UTF8_STRING", TEXT, "STRING", "TEXT"}
 
     # Returns the clipboard's text, or `nil` when no clipboard program gives it.
     def self.read : String?
-      @@lock.synchronize do
-        READ_COMMANDS.each do |command, args|
-          next unless Process.find_executable(command)
-          output = IO::Memory.new
-          status = Process.run(command, args, input: Process::Redirect::Close,
-            output: output, error: Process::Redirect::Close)
-          return output.to_s if status.success?
-        end
-      end
-      nil
+      Desktop.text
     end
 
     # Writes *text* with a clipboard program and returns whether one took it.
     def self.write(text : String) : Bool
-      @@lock.synchronize do
-        WRITE_COMMANDS.each do |command, args|
-          next unless Process.find_executable(command)
-          status = Process.run(command, args, input: IO::Memory.new(text),
-            output: Process::Redirect::Close, error: Process::Redirect::Close)
-          return true if status.success?
-        end
-      end
-      false
+      Desktop.write(text)
+    end
+
+    # Returns whether *mime* names plain text.
+    # :nodoc:
+    def self.text?(mime : String) : Bool
+      TEXT_NAMES.includes?(mime) || mime.starts_with?("text/plain;")
+    end
+
+    # Returns the name under which *types* offers *mime*, or nil. Plain text goes by several.
+    # :nodoc:
+    def self.offered(mime : String, types : Array(String)) : String?
+      return mime if types.includes?(mime) && mime != TEXT
+      return unless mime == TEXT
+      TEXT_NAMES.find { |name| types.includes?(name) } || types.find { |type| text?(type) }
     end
 
     # Copies *text*, through the terminal when no clipboard program takes it.
@@ -103,7 +88,8 @@ module TUIUtil
     end
 
     # Returns a command that puts *data*, text or bytes by MIME type, on the
-    # clipboard. A `ClipboardWrittenMsg` tells how it went.
+    # clipboard. A `ClipboardWrittenMsg` tells how it went. Clipboard programs
+    # take only one type, the first, so put the most useful one there.
     #
     # ```
     # Clipboard.write_cmd({"text/html" => "<b>42</b>", "text/plain" => "42"})

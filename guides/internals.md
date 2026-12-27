@@ -57,6 +57,11 @@ For people and agents who change tuiutil itself.
   `Session#each_message` take them from there.
 - It asks for mode 5522 on the first request, not at start, and forgets the
   answer when the terminal changes hands. The model does not hear of it.
+- Without the protocol it queues a `DesktopMsg`, whose command calls a clipboard
+  program. That waits, so `Program` runs it outside the loop, and completes a
+  write before it ends.
+- Specs must not reach the real clipboard: `clipboard_spec.cr` and
+  `terminal_spec.cr` replace the `PATH`.
 - Requests carry an id, paste events have none.
 - Answers have no time limit while the program runs, since the terminal may be
   asking the user. `await_answer` and `drain` do not wait for long.
