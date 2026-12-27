@@ -258,7 +258,7 @@ module TUIUtil
     # Updates the state for *msg* and returns a command to run, if any.
     abstract def update(msg : Msg) : Cmd?
 
-    # Returns the current frame.
+    # Returns the current frame. A program calls it once for messages that arrive together, not after each one.
     abstract def view : String
 
     # Tells the model whether it gets the keys; a `Panes` calls it when focus moves.
@@ -311,6 +311,8 @@ module TUIUtil
     @session : Session
     @status : Status
     @parser = InputParser.new
+    # When the oldest change that no frame shows was made, nil when the frame is up to date.
+    @stale : Time::Instant? = nil
     # The number of the last terminal query that has a time limit.
     @timed = 0
     @pointer : {Int32, Int32}? = nil
@@ -377,7 +379,7 @@ module TUIUtil
       @before_update << block
     end
 
-    # Calls *block* after every frame, whether or not it changed the screen.
+    # Calls *block* after every frame, whether or not it changed the screen. One frame can show several messages.
     def after_render(&block : ->) : Nil
       @after_render << block
     end
@@ -462,8 +464,32 @@ module TUIUtil
     end
 
     private def draw(renderer : Renderer) : Nil
+      @stale = nil
       renderer.render(@model.view, @model.text_cursor)
       @after_render.each(&.call)
+      @pointer.try { |x, y| shape_pointer(@model.pointer_shape(x, y)) }
+    end
+
+    # Draws the changes no frame shows yet, if there are any.
+    private def catch_up(renderer : Renderer) : Nil
+      draw(renderer) if @stale
+    end
+
+    # How long messages that keep coming can hold back a frame.
+    FRAME_WAIT = 16.milliseconds
+
+    # Returns the next message. Those that already wait come before the frame, so that a burst is drawn once.
+    private def next_message(renderer : Renderer) : Msg
+      if (stale = @stale) && Time.instant - stale < FRAME_WAIT
+        select
+        when msg = @channel.receive
+          return msg
+        else
+          # Nothing waits.
+        end
+      end
+      catch_up(renderer)
+      @channel.receive
     end
 
     private def start_timeout : Nil
@@ -532,7 +558,7 @@ module TUIUtil
 
     private def loop_messages(renderer : Renderer, locator : MouseLocator) : Symbol
       loop do
-        msg = @channel.receive
+        msg = next_message(renderer)
         msg = drag_drop(msg) || next
         case msg
         when QuitMsg      then return :quit
@@ -543,18 +569,22 @@ module TUIUtil
           msg.cmds.each { |c| execute(c) }
           next
         when ExecMsg
+          catch_up(renderer)
           settle(locator)
           msg = exec(msg, renderer) || next
         when SuspendMsg
+          catch_up(renderer)
           settle(locator)
           suspend
           msg = resize(size_msg, renderer)
         when ScreenMsg
           next if msg.alt? == renderer.alt_screen?
+          catch_up(renderer)
           settle(locator)
           renderer.alt_screen = msg.alt?
           msg = resize(size_msg, renderer)
         when PrintMsg
+          catch_up(renderer)
           renderer.print_above(msg.text)
           next
         when Status::Request
@@ -578,14 +608,14 @@ module TUIUtil
           msg = locator.locate(msg) { expect_answer(locator.question) } || next
         when CursorMsg
           locator.answer(msg.row).each do |held|
-            update(held, renderer).try { |reason| return reason }
+            update(held).try { |reason| return reason }
           end
           next
         when CursorLateMsg
           @parser.expect_cursor = false if locator.give_up(msg.question)
           next
         end
-        update(msg, renderer).try { |reason| return reason }
+        update(msg).try { |reason| return reason }
       end
     end
 
@@ -648,16 +678,15 @@ module TUIUtil
       spawn_reader
     end
 
-    # Gives *msg* to the model and draws the result; returns why the program ends, if it does.
-    private def update(msg : Msg, renderer : Renderer) : Symbol?
+    # Gives *msg* to the model, whose view is drawn later; returns why the program ends, if it does.
+    private def update(msg : Msg) : Symbol?
       @before_update.each { |hook| msg = hook.call(msg) || return nil }
       cmd = @model.update(msg)
       return :quit if cmd == QUIT
       return :interrupt if cmd == INTERRUPT
       execute(cmd)
-      draw(renderer)
+      @stale ||= Time.instant
       @pointer = {msg.x, msg.y} if msg.is_a?(MouseMsg)
-      @pointer.try { |x, y| shape_pointer(@model.pointer_shape(x, y)) }
       nil
     end
 

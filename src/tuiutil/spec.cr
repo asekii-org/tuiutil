@@ -243,7 +243,7 @@ module TUIUtil
       end
     end
 
-    # A model may prepare for the next message while it draws, so it draws after each one.
+    # Draws after each message, as a program does for input that comes one by one.
     private def draw : Nil
       @view = @model.view
       @terminal = nil
