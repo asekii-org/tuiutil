@@ -18,6 +18,8 @@ module TUIUtil
     getter drag_drop : DragDrop::Client
     # The terminal's clipboard.
     getter clipboard : Clipboard::Client
+    # Desktop notifications with buttons and answers.
+    getter notifications : Notifications::Client
     # What the terminal is asked about itself.
     getter queries : Queries
     # The terminal keys are read from, nil without one.
@@ -40,6 +42,7 @@ module TUIUtil
       @drag_drop = DragDrop::Client.new(@output, drops: drops, drag_out: drag_out)
       @queries = Queries.new(@output, colors: colors)
       @clipboard = Clipboard::Client.new(@output, @queries, pastes: pastes)
+      @notifications = Notifications::Client.new(@output, @queries, Term.tty?(@output))
     end
 
     # Takes the terminal, yields the session and restores the terminal however the block ends. SIGINT, SIGTERM and
@@ -110,9 +113,9 @@ module TUIUtil
       parser.expect_replies = true
       Program.read_input(tty, parser, @cooked) do |msgs|
         msgs.each do |msg|
-          msg = route(msg)
+          msg = msg.is_a?(Queries::Reply) ? @queries.receive(msg) : exchange(msg)
           yield msg if msg
-          while answer = @clipboard.take
+          while answer = take
             answer = answer.cmd.call if answer.is_a?(Clipboard::DesktopMsg)
             yield answer if answer
           end
@@ -121,20 +124,44 @@ module TUIUtil
       end
     end
 
-    # Hands an answer of the terminal to what asked for it, and returns what the caller should hear.
-    private def route(msg : Msg) : Msg?
+    # Handles what concerns only drags, the clipboard or notifications, and returns what the model should hear. `#take`
+    # returns further messages.
+    # :nodoc:
+    def exchange(msg : Msg) : Msg?
       case msg
-      when DragDrop::Report then @drag_drop.receive(msg.body)
-      when Queries::Reply   then @queries.receive(msg)
-      when Clipboard::Report
-        @clipboard.receive(msg.body)
-        nil
-      else msg
+      when DragDrop::Report       then return @drag_drop.receive(msg.body)
+      when DragDrop::Request      then return (msg.perform(@drag_drop) if @tty)
+      when Clipboard::Report      then @clipboard.receive(msg.body)
+      when Clipboard::Request     then msg.perform(@clipboard)
+      when AskClipboardMsg        then @clipboard.ask
+      when Notifications::Report  then @notifications.receive(msg.body)
+      when Notifications::Request then msg.perform(@notifications)
+      else                             return msg
       end
+      nil
+    end
+
+    # Returns the next message the clipboard or a notification has for the model.
+    # :nodoc:
+    def take : Msg?
+      @clipboard.take || @notifications.take
+    end
+
+    # Returns whether answers about the clipboard or notifications are due.
+    # :nodoc:
+    def awaiting? : Bool
+      @clipboard.pending? || @notifications.pending?
+    end
+
+    # Stops waiting for these answers.
+    # :nodoc:
+    def give_up : Nil
+      @clipboard.give_up
+      @notifications.give_up
     end
 
     private def answers_due? : Bool
-      @queries.pending? || @clipboard.pending?
+      @queries.pending? || awaiting?
     end
 
     # Reads the answers still on their way, so that the shell does not get them as typed text.
@@ -149,7 +176,7 @@ module TUIUtil
         count = tty.read(buffer)
         break if count == 0
         parser.feed(buffer[0, count], flush: false).each do |msg|
-          route(msg)
+          msg.is_a?(Queries::Reply) ? @queries.receive(msg) : exchange(msg)
           # Data can take longer than a plain answer.
           deadline = Time.instant + Queries::PATIENCE if msg.is_a?(Clipboard::Report)
         end
@@ -159,6 +186,7 @@ module TUIUtil
     ensure
       @queries.forget
       @clipboard.forget
+      @notifications.forget
     end
 
     private def report(on : Bool) : Nil
@@ -176,6 +204,7 @@ module TUIUtil
       @output << (on ? FOCUS_ON : FOCUS_OFF) if @focus
       on ? @drag_drop.announce : @drag_drop.withdraw
       on ? @clipboard.announce : @clipboard.withdraw
+      on ? @notifications.announce : @notifications.recall
       on ? @queries.announce : @queries.withdraw
       @output.flush
     end

@@ -82,8 +82,9 @@ module TUIUtil
     end
 
     # A question without its last answer. *mode* is nil once the mode is known, and for the colors. *probe* hears the
-    # state in place of the model.
-    private record Question, number : Int32, mode : Int32?, probe : Proc(ModeState, Nil)? = nil
+    # state in place of the model, and *done* is called when the question ends, answered or not.
+    private record Question, number : Int32, mode : Int32?, probe : Proc(ModeState, Nil)? = nil,
+      done : Proc(Nil)? = nil
 
     # Reports of a changed color scheme.
     COLORS_ON  = "\e[?2031h"
@@ -118,6 +119,12 @@ module TUIUtil
     # :nodoc:
     def probe(mode : Int32, &block : ModeState ->) : Nil
       ask("\e[?#{mode}$p", mode, block)
+    end
+
+    # Writes the question *sequence*, whose answer someone else reads, and calls *block* once it came or will not come.
+    # :nodoc:
+    def ask(sequence : String, &block : ->) : Nil
+      ask(sequence, nil, nil, block)
     end
 
     # Returns whether answers are outstanding.
@@ -175,15 +182,18 @@ module TUIUtil
       ask(ASK_COLORS, nil)
     end
 
-    private def ask(sequence : String, mode : Int32?, probe : Proc(ModeState, Nil)? = nil) : Nil
+    private def ask(sequence : String, mode : Int32?, probe : Proc(ModeState, Nil)? = nil,
+                    done : Proc(Nil)? = nil) : Nil
       @number += 1
-      @questions << Question.new(@number, mode, probe)
+      @questions << Question.new(@number, mode, probe, done)
       @output << sequence << ASK_END
       @output.flush
     end
 
     private def unanswered(question : Question?) : Msg?
-      return unless question && (mode = question.mode)
+      return unless question
+      question.done.try(&.call)
+      return unless mode = question.mode
       tell(question.probe, mode, :unknown)
     end
 
