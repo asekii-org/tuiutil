@@ -70,14 +70,14 @@ A program draws inline below the shell's prompt, or on the alternate screen
 with `alt_screen: true`. Both use raw mode, and mouse positions count from the
 top left corner of the view in both.
 
-| Name                      | Does                                                  |
-|---------------------------|-------------------------------------------------------|
-| `max_height:`             | limits the rows of an inline frame                    |
-| `TUIUtil.print_above`     | command that prints text above the inline frame       |
-| `TUIUtil.alt_screen(on)`  | command that changes screens while the program runs   |
-| `TUIUtil::SUSPEND`        | command that stops the program until the shell's `fg` |
-| `focus: true`             | sends a `FocusMsg` when the terminal's focus changes  |
-| `Model#pointer_shape`     | sets the shape of the mouse pointer                   |
+| Name                     | Does                                                  |
+|--------------------------|-------------------------------------------------------|
+| `max_height:`            | limits the rows of an inline frame                    |
+| `TUIUtil.print_above`    | command that prints text above the inline frame       |
+| `TUIUtil.alt_screen(on)` | command that changes screens while the program runs   |
+| `TUIUtil::SUSPEND`       | command that stops the program until the shell's `fg` |
+| `focus: true`            | sends a `FocusMsg` when the terminal's focus changes  |
+| `Model#pointer_shape`    | sets the shape of the mouse pointer                   |
 
 For a loop of your own, `TUIUtil::Session` holds the terminal in raw mode and
 restores it:
