@@ -308,6 +308,25 @@ describe TUIUtil::Keys do
     keys.handle(key("q")).should eq :quit
   end
 
+  it "keeps an unfinished sequence when another action is enabled" do
+    keys = TUIUtil::Keys(Symbol).new
+    keys.bind(:top, "g g")
+    keys.bind(:end, "g e")
+    keys.disable(:end)
+    keys.handle(key("g"))
+    keys.enable(:end)
+    keys.pending?.should be_true
+    keys.handle(key("e")).should eq :end
+  end
+
+  it "swallows no keys for disabled sequences" do
+    keys = TUIUtil::Keys(Symbol).new
+    keys.disable(:top)
+    keys.bind(:top, "g g")
+    keys.handle(key("g")).should be_nil
+    keys.pending?.should be_false
+  end
+
   it "rejects unknown and clashing keys" do
     keys = TUIUtil::Keys(Symbol).new
     keys.bind(:top, "g g")

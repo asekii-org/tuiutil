@@ -20,7 +20,7 @@ module TUIUtil
 
     @bindings = [] of Binding(T)
     @disabled = Set(T).new
-    @typed = [] of String
+    @sequences = VTUtil::Gestures::Sequences(String, T).new
 
     # Triggers *action* with each of *sequences*.
     #
@@ -34,7 +34,9 @@ module TUIUtil
         check(sequence, text, added)
         added << sequence
       end
-      @bindings << Binding(T).new(action, added, Help.new(label || added[0].join(' '), help))
+      binding = Binding(T).new(action, added, Help.new(label || added[0].join(' '), help))
+      @bindings << binding
+      add(binding) if enabled?(action)
     end
 
     # Returns the action *msg* triggers, or nil.
@@ -43,36 +45,31 @@ module TUIUtil
     # the sequence starts over.
     def handle(msg : Msg) : T?
       return nil unless msg.is_a?(KeyMsg)
-      key = msg.key.to_s
-      continued = !@typed.empty?
-      @typed << key
-      found = lookup
-      if found.nil? && !pending? && continued
-        @typed << key
-        found = lookup
-      end
-      found.try(&.action)
+      @sequences.feed(msg.key.to_s)
     end
 
     # Returns whether the keys so far start a longer sequence.
     def pending? : Bool
-      !@typed.empty?
+      @sequences.pending?
     end
 
     # Forgets the keys of an unfinished sequence.
     def reset : Nil
-      @typed.clear
+      @sequences.reset
     end
 
     # Lets the keys of *action* trigger it again.
     def enable(action : T) : Nil
-      @disabled.delete(action)
+      return unless @disabled.delete(action)
+      typed = @sequences.path
+      rebuild
+      typed.each { |key| @sequences.feed(key) }
     end
 
     # Keeps the keys of *action* from triggering it, and leaves it out of `#help`.
     def disable(action : T) : Nil
       @disabled << action
-      reset
+      rebuild
     end
 
     def enabled?(action : T) : Bool
@@ -84,22 +81,14 @@ module TUIUtil
       @bindings.compact_map { |binding| binding.help if enabled?(binding.action) && !binding.help.text.empty? }
     end
 
-    # The binding the typed keys complete; keeps them only while they start a longer sequence.
-    private def lookup : Binding(T)?
-      started = false
-      @bindings.each do |binding|
-        next unless enabled?(binding.action)
-        binding.sequences.each do |sequence|
-          next unless starts?(sequence, @typed)
-          if sequence.size == @typed.size
-            @typed.clear
-            return binding
-          end
-          started = true
-        end
-      end
-      @typed.clear unless started
-      nil
+    # Holds only enabled actions, so that disabled ones swallow no keys.
+    private def rebuild : Nil
+      @sequences = VTUtil::Gestures::Sequences(String, T).new
+      @bindings.each { |binding| add(binding) if enabled?(binding.action) }
+    end
+
+    private def add(binding : Binding(T)) : Nil
+      binding.sequences.each { |sequence| @sequences.bind(sequence, binding.action) }
     end
 
     private def parse(text : String) : Array(String)
