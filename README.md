@@ -23,7 +23,7 @@ Needs Crystal 1.23.
 | Require         | Gives                                                   |
 |-----------------|---------------------------------------------------------|
 | `tuiutil`       | program loop, input, renderer, ANSI helpers, behaviours |
-| `tuiutil/style` | colors, borders, layout and tables for text             |
+| `tuiutil/style` | colors, themes, borders, layout and tables for text     |
 
 ```crystal
 require "tuiutil"
@@ -78,6 +78,9 @@ top left corner of the view in both.
 | `TUIUtil::SUSPEND`       | command that stops the program until the shell's `fg` |
 | `focus: true`            | sends a `FocusMsg` when the terminal's focus changes  |
 | `Model#pointer_shape`    | sets the shape of the mouse pointer                   |
+| `Model#text_cursor`      | places, shapes and colors the text cursor             |
+| `drops: true`            | takes drops from other windows                        |
+| `drag_out: true`         | lets drags leave for other windows                    |
 
 For a loop of your own, `TUIUtil::Session` holds the terminal in raw mode and
 restores it:
@@ -127,11 +130,41 @@ sizes = [TUIUtil::Size.cells(20), TUIUtil::Size.ratio(0.25), TUIUtil::Size.fill(
 TUIUtil::Layout.lengths(sizes, 80)
 ```
 
+## Themes
+
+`Theme.derive` fills every color role from a few colors. `copy_with` changes
+single roles.
+
+```crystal
+require "tuiutil/style"
+
+theme = TUIUtil::Theme.derive(
+  base: "#1E1E2E", text: "#CDD6F4",
+  primary: "#CBA6F7", secondary: "#F5C2E7", tertiary: "#89DCEB",
+  error: "#F38BA8", warning: "#F9E2AF", info: "#89B4FA", success: "#A6E3A1")
+
+focus_ring = TUIUtil::Style.new.border_foreground(theme.border.focus)
+drop_ring = TUIUtil::Style.new.border_foreground(theme.border.drop)
+```
+
 ## Clipboard
 
 `Clipboard.copy_cmd(text)` copies and `Clipboard.paste_cmd` answers with a
 `ClipboardMsg`. Both use the desktop's clipboard program, or the terminal when
 there is none. Many terminals refuse to be read; then no answer comes.
+
+## Drag and drop
+
+With `drops: true` and `drag_out: true` a program trades drags with other
+windows, in terminals that speak kitty's drag and drop protocol. Other
+terminals ignore it. `Drag` takes the mouse messages and the desktop's
+`DragMsg` alike, so `Drag#over` names the target to highlight for both.
+
+- Answer a `DragMsg` with `DragDrop.accept_cmd`, or the desktop refuses the
+  drop. Once it is dropped, `DragDrop.read_cmd` asks for the data, which
+  arrives as a `DropDataMsg`, and `DragDrop.finish_cmd` ends the drop.
+- Answer a `DragGestureMsg` with `DragDrop.start_cmd` to drag data out. A
+  `DragEndMsg` tells what the target did.
 
 ## Hooks
 
