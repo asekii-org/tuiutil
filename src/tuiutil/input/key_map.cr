@@ -1,39 +1,4 @@
 module TUIUtil
-  struct Key
-    # Modifier names `.parse` takes before a key's base name.
-    MODIFIERS = {"ctrl", "alt", "super", "shift"}
-
-    # Names of keys that type no character, as `#to_s` gives them.
-    NAMES = (InputParser::CSI_FINALS.values + InputParser::TILDE_CODES.values + InputParser::KITTY_KEYS.values +
-             ["space"]).to_set
-
-    # Returns the key *name* stands for, such as `"ctrl+j"`, `"G"`, `"alt+<"` or `"shift+tab"`, or nil when it
-    # names no key.
-    #
-    # The key's `#to_s` is *name* written the way key bindings match it: `"shift+g"` gives `"G"`, and `"ctrl+i"`,
-    # `"ctrl+m"` and `"ctrl+["` give `"tab"`, `"enter"` and `"esc"`, the keys terminals report them as.
-    def self.parse(name : String) : Key?
-      return nil if name.empty?
-      cut = name.ends_with?('+') ? name.size - 1 : (name.rindex('+').try(&.+(1)) || 0)
-      base = name[cut..]
-      mods = cut > 1 ? name[0, cut - 1].split('+') : [] of String
-      return nil if cut == 1 && base != "+"
-      return nil unless mods.all? { |m| MODIFIERS.includes?(m) }
-      ctrl, alt, sup, shift = MODIFIERS.map { |m| mods.includes?(m) }
-      if base.size == 1
-        c = base[0]
-        return char(shift ? c.upcase : c) unless ctrl || alt || sup
-        if ctrl && !alt && !sup && !shift && (alias_name = InputParser::CTRL_ALIASES[c]?)
-          return new(alias_name)
-        end
-        return new(c.downcase.to_s, ctrl: ctrl, alt: alt, shift: shift || c.uppercase?, super: sup)
-      end
-      return nil unless NAMES.includes?(base)
-      return char(' ') if base == "space" && mods.empty?
-      new(base, ctrl: ctrl, alt: alt, shift: shift, super: sup)
-    end
-  end
-
   # Keys to press in place of others, for one run of a command.
   #
   # Each entry reads `KEY=KEYS`: pressing KEY presses the space-separated KEYS instead, in order, and an empty
