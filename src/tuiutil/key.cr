@@ -68,13 +68,15 @@ module TUIUtil
     end
   end
 
-  # Turns terminal input bytes into key and paste messages.
+  # Turns terminal input bytes into key, mouse, paste, focus and clipboard messages.
   #
   # It reads the legacy encodings of xterm, rxvt and the Linux console, xterm's modifyOtherKeys
   # (`CSI 27 ; mods ; code ~`) and the kitty keyboard protocol (`CSI code ; mods u`).
   class InputParser
     PASTE_START = "\e[200~"
     PASTE_END   = "\e[201~"
+    # Begins the terminal's answer to a clipboard request.
+    CLIPBOARD_START = "\e]52;"
 
     CSI_FINALS = {
       'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
@@ -138,17 +140,24 @@ module TUIUtil
 
     @pending = Bytes.empty
     @paste : IO::Memory? = nil
+    # The clipboard reply read so far, without its introducer.
+    @reply : IO::Memory? = nil
 
     # Whether the next `ESC[row;colR` answers a cursor query. Otherwise it is F3 with modifiers, which some
     # terminals send in the same form.
     # :nodoc:
     property? expect_cursor : Bool = false
 
-    # Returns whether bytes of an unfinished sequence wait for the rest, outside a paste.
+    # Whether the terminal was asked for its clipboard. Otherwise its reply is dropped.
+    # :nodoc:
+    property? expect_clipboard : Bool = false
+
+    # Returns whether bytes of an unfinished sequence wait for the rest, outside a paste or
+    # clipboard reply.
     #
     # A reader that sees this should call `#feed` with *flush* once no more bytes come within a short time.
     def pending? : Bool
-      !@pending.empty? && @paste.nil?
+      !@pending.empty? && @paste.nil? && @reply.nil?
     end
 
     # Returns the messages *bytes* complete, keeping an unfinished sequence for the next call.
@@ -163,6 +172,10 @@ module TUIUtil
       while i < buf.size
         if paste = @paste
           i = take_paste(buf, i, paste, msgs)
+          next
+        end
+        if reply = @reply
+          i = take_reply(buf, i, reply, msgs)
           next
         end
         consumed = parse_one(buf, i, msgs, flush)
@@ -189,6 +202,32 @@ module TUIUtil
       paste.write(buf[i, buf.size - i - held])
       @pending = buf[(buf.size - held)..].dup if held > 0
       buf.size
+    end
+
+    # Adds the bytes of a clipboard reply from *i* on to *reply* and returns where parsing goes on.
+    private def take_reply(buf : Bytes, i : Int32, reply : IO::Memory, msgs : Array(Msg)) : Int32
+      j = i
+      while j < buf.size && buf[j] != 0x07 && buf[j] != 0x1b
+        j += 1
+      end
+      reply.write(buf[i, j - i])
+      return j if j == buf.size
+      if buf[j] == 0x1b
+        if j + 1 == buf.size
+          @pending = buf[j..].dup
+          return buf.size
+        end
+        # Another sequence cuts the reply off.
+        unless buf[j + 1] == '\\'.ord
+          @reply = nil
+          return j
+        end
+        j += 1
+      end
+      @reply = nil
+      @expect_clipboard = false
+      Clipboard.parse(String.new(reply.to_slice)).try { |text| msgs << ClipboardMsg.new(text) }
+      j + 1
     end
 
     # Returns the index of *needle* in *buf* at or after *from*, or nil.
@@ -287,6 +326,11 @@ module TUIUtil
         msgs << KeyMsg.new(Key.new("esc"))
         1
       else
+        if @expect_clipboard && buf.size - i >= CLIPBOARD_START.bytesize &&
+           buf[i, CLIPBOARD_START.bytesize] == CLIPBOARD_START.to_slice
+          @reply = IO::Memory.new
+          return 2
+        end
         if nxt.in?(']'.ord, 'P'.ord, '_'.ord)
           # A terminal's reply (OSC, DCS, APC) that no one asked for: nothing typed it.
           if ending = string_end(buf, i + 2)
@@ -405,6 +449,11 @@ module TUIUtil
       if final == 'R' && @expect_cursor && (row = params.partition(';')[0].to_i?)
         @expect_cursor = false
         msgs << CursorMsg.new(row - 1)
+        return len
+      end
+
+      if params.empty? && final.in?('I', 'O')
+        msgs << FocusMsg.new(final == 'I')
         return len
       end
 

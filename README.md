@@ -1,9 +1,10 @@
 # tuiutil
 
 Headless building blocks for terminal user interfaces in Crystal: a program
-loop, a renderer that redraws only changed lines, key and mouse input, and
-behaviours such as focus, selection and drag. It has no widgets: behaviours
-take messages and return results, and you draw what you like.
+loop, a renderer that redraws only changed lines, key and mouse input, the
+clipboard, layout arithmetic, and behaviours such as focus, selection and drag.
+It has no widgets: behaviours take messages and return results, and you draw
+what you like.
 
 [conchula](https://github.com/asekii-org/conchula) builds its widgets on it.
 
@@ -63,27 +64,74 @@ program.on_error { |error| STDERR.puts "failed: #{error.message}" }
 program.run
 ```
 
+## Inline and full screen
+
+A program draws inline below the shell's prompt, or on the alternate screen
+with `alt_screen: true`. Both use raw mode, and mouse positions count from the
+top left corner of the view in both.
+
+| Name                      | Does                                                  |
+|---------------------------|-------------------------------------------------------|
+| `max_height:`             | limits the rows of an inline frame                    |
+| `TUIUtil.print_above`     | command that prints text above the inline frame       |
+| `TUIUtil.alt_screen(on)`  | command that changes screens while the program runs   |
+| `TUIUtil::SUSPEND`        | command that stops the program until the shell's `fg` |
+| `focus: true`             | sends a `FocusMsg` when the terminal's focus changes  |
+| `Model#pointer_shape`     | sets the shape of the mouse pointer                   |
+
+For a loop of your own, `TUIUtil::Session` holds the terminal in raw mode and
+restores it:
+
+```crystal
+TUIUtil::Session.open(mouse: true) do |session|
+  session.renderer.render("press q")
+  session.each_message { |msg| break if msg.to_s == "q" }
+end
+```
+
 ## Behaviours
 
 Each is a class you keep in your model. `handle` returns what happened, and
 `Ignored` when the message was not for it.
 
-| Class       | Does                                                         |
-|-------------|--------------------------------------------------------------|
-| `Regions`   | tells which part of the view is under the pointer            |
-| `Press`     | clicks on release over the pressed target, counts presses    |
-| `Hover`     | tells when the pointer enters and leaves a target            |
-| `Drag`      | follows a target from press to drop                          |
-| `Focus`     | moves around a ring with tab, traps the focus in a dialog    |
-| `Selection` | moves a cursor over a list, marks items, skips disabled ones |
-| `Scroll`    | keeps the offset of a window over longer content             |
-| `Typeahead` | filters a list or jumps in it by typed characters            |
-| `Keys`      | binds keys and key sequences to actions, lists their help    |
-| `History`   | keeps states for undo and redo                               |
+| Class           | Does                                                         |
+|-----------------|--------------------------------------------------------------|
+| `Regions`       | tells which part of the view is under the pointer            |
+| `Press`         | clicks on release over the pressed target, counts presses    |
+| `Hover`         | tells when the pointer enters and leaves a target            |
+| `Drag`          | follows a target from press to drop                          |
+| `Divider`       | drags the divider between two parts of a layout              |
+| `Focus`         | moves around a ring with tab, traps the focus in a dialog    |
+| `Selection`     | moves a cursor over a list, marks items, skips disabled ones |
+| `TextSelection` | selects characters, words or lines with the mouse            |
+| `Scroll`        | keeps the offsets of a window over longer or wider content   |
+| `EdgeScroll`    | keeps scrolling while a drag is held past an edge            |
+| `Blink`         | tells whether a text cursor shows                            |
+| `Typeahead`     | filters a list or jumps in it by typed characters            |
+| `Keys`          | binds keys and key sequences to actions, lists their help    |
+| `History`       | keeps states for undo and redo                               |
 
 `Keys#handle` returns the action itself, or nil. `Regions` and `History` take
-no messages. On the program, `Press` needs `mouse: true`, `Drag` needs
-`drag: true` and `Hover` needs `hover: true`.
+no messages. `EdgeScroll` and `Blink` run on ticks: return their commands from
+your model and pass every message to their `update`. On the program, `Press`
+needs `mouse: true`, `Drag`, `Divider`, `TextSelection` and `EdgeScroll` need
+`drag: true` too, and `Hover` needs `hover: true`.
+
+## Layout
+
+`Layout.lengths` shares cells among sizes, `Layout.resize` moves a divider
+between two of them, and `Layout.fit` cuts or pads a view to a size.
+
+```crystal
+sizes = [TUIUtil::Size.cells(20), TUIUtil::Size.ratio(0.25), TUIUtil::Size.fill(min: 10)]
+TUIUtil::Layout.lengths(sizes, 80)
+```
+
+## Clipboard
+
+`Clipboard.copy_cmd(text)` copies and `Clipboard.paste_cmd` answers with a
+`ClipboardMsg`. Both use the desktop's clipboard program, or the terminal when
+there is none. Many terminals refuse to be read; then no answer comes.
 
 ## Hooks
 

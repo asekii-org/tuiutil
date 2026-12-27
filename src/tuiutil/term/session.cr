@@ -1,0 +1,117 @@
+module TUIUtil
+  # Holds the terminal in raw mode for drawing and reading keys, and restores it.
+  #
+  # `Program` uses one; use it directly for a loop of your own.
+  #
+  # ```
+  # TUIUtil::Session.open(mouse: true) do |session|
+  #   session.renderer.render("press q")
+  #   session.each_message { |msg| break if msg.to_s == "q" }
+  # end
+  # ```
+  class Session
+    FOCUS_ON  = "\e[?1004h"
+    FOCUS_OFF = "\e[?1004l"
+
+    getter renderer : Renderer
+    # The terminal keys are read from, nil without one.
+    getter tty : IO::FileDescriptor?
+    # How many bytes were typed before the terminal went raw.
+    # :nodoc:
+    getter cooked = 0
+    getter? started = false
+
+    # *mouse* reports presses and the wheel, *drag* adds moves with a button held, *hover* all moves; both need
+    # *mouse*. *focus* reports a `FocusMsg` when the terminal gains or loses focus. *max_height* limits the rows of
+    # an inline frame.
+    def initialize(@output : IO::FileDescriptor = STDERR, *, alt_screen : Bool = false, @input : Bool = true,
+                   @mouse : Bool = false, @drag : Bool = false, @hover : Bool = false, @focus : Bool = false,
+                   max_height : Int32? = nil)
+      @renderer = Renderer.new(@output, alt_screen: alt_screen, max_height: max_height)
+    end
+
+    # Takes the terminal, yields the session and restores the terminal however the block ends. SIGINT, SIGTERM and
+    # SIGHUP restore it too before they end the process.
+    #
+    # Raises `TUIUtil::Error` when *input* is set and there is no terminal to read from.
+    def self.open(output : IO::FileDescriptor = STDERR, *, input : Bool = true, **options, & : Session ->) : Nil
+      session = new(output, **options, input: input)
+      raise Error.new("no terminal to read keys from") if session.connect.nil? && input
+      signals = {Signal::INT, Signal::TERM, Signal::HUP}
+      begin
+        signals.each do |signal|
+          signal.trap do
+            session.stop
+            signal.reset
+            Process.signal(signal, Process.pid)
+          end
+        end
+        session.start
+        yield session
+      ensure
+        session.stop
+        signals.each(&.reset)
+      end
+    end
+
+    # Opens the terminal to read from without changing its mode, and returns it.
+    def connect : IO::FileDescriptor?
+      return nil unless @input
+      tty = @tty
+      return tty if tty && !tty.closed?
+      @tty = Term.open_input
+    end
+
+    # Takes the terminal: raw mode, hidden cursor and the reports asked for.
+    def start : Nil
+      return if @started
+      @started = true
+      tty = connect
+      tty.try(&.raw!)
+      @cooked = tty ? Term.pending(tty) : 0
+      @renderer.start
+      report(true)
+    end
+
+    # Restores the terminal, leaving *view* as the last inline frame.
+    def stop(view : String = "") : Nil
+      return unless @started
+      @started = false
+      report(false)
+      @renderer.stop(view)
+    ensure
+      if tty = @tty
+        @tty = nil
+        unless tty.closed?
+          tty.cooked!
+          tty.close
+        end
+      end
+    end
+
+    # Yields every message read from the terminal until it closes.
+    def each_message(& : Msg ->) : Nil
+      return unless tty = @tty
+      Program.read_input(tty, InputParser.new, @cooked) do |msgs|
+        msgs.each { |msg| yield msg }
+        @started
+      end
+    end
+
+    private def report(on : Bool) : Nil
+      return unless @tty
+      if @mouse
+        start, stop = if @hover
+                        {Program::HOVER_ON, Program::HOVER_OFF}
+                      elsif @drag
+                        {Program::DRAG_ON, Program::DRAG_OFF}
+                      else
+                        {Program::MOUSE_ON, Program::MOUSE_OFF}
+                      end
+        @output << (on ? start : stop)
+      end
+      @output << (on ? FOCUS_ON : FOCUS_OFF) if @focus
+      @output.flush
+    end
+  end
+end

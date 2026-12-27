@@ -56,6 +56,22 @@ module TUIUtil
       button.wheel_up? || button.wheel_down? || button.wheel_left? || button.wheel_right?
     end
 
+    # Returns the direction the wheel turned as columns and lines, each -1, 0 or 1. Shift turns it sideways.
+    def wheel_steps : {Int32, Int32}
+      case button
+      when .wheel_up?    then shift? ? {-1, 0} : {0, -1}
+      when .wheel_down?  then shift? ? {1, 0} : {0, 1}
+      when .wheel_left?  then {-1, 0}
+      when .wheel_right? then {1, 0}
+      else                    {0, 0}
+      end
+    end
+
+    # Returns the lines the wheel turned, -1, 0 or 1, whether or not shift is held.
+    def wheel_lines : Int32
+      button.wheel_up? ? -1 : button.wheel_down? ? 1 : 0
+    end
+
     # Returns whether a button went down.
     def press? : Bool
       !release? && !motion? && !wheel? && !button.none?
@@ -74,6 +90,37 @@ module TUIUtil
 
     def initialize(@width : Int32, @height : Int32)
     end
+  end
+
+  # The terminal gained or lost focus; sent when the program asks for it.
+  class FocusMsg < Msg
+    getter? focused : Bool
+
+    def initialize(@focused : Bool)
+    end
+  end
+
+  # Asks the program to print text above its inline frame; see `TUIUtil.print_above`.
+  # :nodoc:
+  class PrintMsg < Msg
+    getter text : String
+
+    def initialize(@text : String)
+    end
+  end
+
+  # Asks the program to change screens; see `TUIUtil.alt_screen`.
+  # :nodoc:
+  class ScreenMsg < Msg
+    getter? alt : Bool
+
+    def initialize(@alt : Bool)
+    end
+  end
+
+  # Asks the program to stop until the shell continues it; see `SUSPEND`.
+  # :nodoc:
+  class SuspendMsg < Msg
   end
 
   # The screen row of the cursor, in answer to a query.
@@ -134,6 +181,21 @@ module TUIUtil
 
   # Ends the program as aborted; `Program#run` raises `TUIUtil::Aborted`.
   INTERRUPT = -> { InterruptMsg.new.as(Msg?) }
+
+  # Suspends the program as ctrl+z does in cooked mode, with the terminal restored until it continues. Raw mode sends
+  # ctrl+z as a key, so the model returns this for it.
+  SUSPEND = -> { SuspendMsg.new.as(Msg?) }
+
+  # Returns a command that prints *text* above the inline frame, into the terminal's history.
+  def self.print_above(text : String) : Cmd
+    -> { PrintMsg.new(text).as(Msg?) }
+  end
+
+  # Returns a command that moves the program to the alternate screen, or back inline when *on* is false. The model
+  # gets a `ResizeMsg` afterwards.
+  def self.alt_screen(on : Bool) : Cmd
+    -> { ScreenMsg.new(on).as(Msg?) }
+  end
 
   # Returns a command that runs every one of *cmds*.
   def self.batch(cmds : Enumerable(Cmd?)) : Cmd?
@@ -220,7 +282,7 @@ module TUIUtil
     @done = false
     # Whether the terminal reported a resize that the loop has not handled yet.
     @resized = false
-    @tty : IO::FileDescriptor? = nil
+    @session : Session
     @parser = InputParser.new
     @pointer : {Int32, Int32}? = nil
     @shape = VTUtil::PointerShape::Default
@@ -243,10 +305,16 @@ module TUIUtil
     # *mouse* reports button presses and the wheel as `MouseMsg`, *drag* adds moves with a button held and *hover*
     # all moves; both need *mouse*. The terminal then selects text only with shift held.
     #
+    # *focus* sends a `FocusMsg` when the terminal gains or loses focus. *max_height* limits the rows of an inline
+    # frame; the model's `ResizeMsg` then has at most that height.
+    #
     # *key_map* renames keys before the model gets them. A *host* runs the model in place of the terminal.
     def initialize(@model : Model, *, @timeout : Time::Span = Time::Span.zero, @output : IO::FileDescriptor = STDERR,
                    @alt_screen : Bool = false, @input : Bool = true, @mouse : Bool = false, @drag : Bool = false,
-                   @hover : Bool = false, @self_ending : Bool = false, key_map : KeyMap? = nil, @host : Host? = nil)
+                   @hover : Bool = false, @self_ending : Bool = false, focus : Bool = false,
+                   @max_height : Int32? = nil, key_map : KeyMap? = nil, @host : Host? = nil)
+      @session = Session.new(@output, alt_screen: @alt_screen, input: @input, mouse: @mouse, drag: @drag,
+        hover: @hover, focus: focus, max_height: @max_height)
       @model = key_map.wrap(@model) if key_map
     end
 
@@ -304,10 +372,9 @@ module TUIUtil
       if host = self.host
         return host.run(self)
       end
-      @tty = tty = @input ? Term.open_input : nil
-      raise Error.new("no terminal to read keys from") if tty.nil? && endless?
+      raise Error.new("no terminal to read keys from") if @session.connect.nil? && endless?
       reason = begin
-        drive(tty)
+        drive
       rescue error
         @on_error.each(&.call(error))
         raise error
@@ -319,24 +386,23 @@ module TUIUtil
     end
 
     # Runs the model on the terminal, restores the terminal and returns why the program ended.
-    private def drive(tty : IO::FileDescriptor?) : Symbol
-      renderer = Renderer.new(@output, alt_screen: @alt_screen)
+    private def drive : Symbol
+      renderer = @session.renderer
       locator = MouseLocator.new(renderer)
       reason = nil
       begin
-        tty.try(&.raw!)
-        renderer.start
-        report_mouse(true)
+        @session.start
         Signal::WINCH.trap do
           @resized = true
-          send_size(@tty)
+          send_size
         end
+        trap_suspend
         Signal::INT.trap { @channel.send(InterruptMsg.new) }
         Signal::TERM.trap { @channel.send(InterruptMsg.new) }
         Signal::HUP.trap { @channel.send(InterruptMsg.new) }
-        spawn_reader(tty) if tty
+        spawn_reader
         start_timeout
-        send_size(tty)
+        send_size
         @on_start.each(&.call)
         execute(@model.init)
         draw(renderer)
@@ -348,13 +414,9 @@ module TUIUtil
         Signal::INT.reset
         Signal::TERM.reset
         Signal::HUP.reset
-        report_mouse(false)
-        renderer.stop(reason == :quit ? @model.view : "")
-        @tty.try do |t|
-          next if t.closed?
-          t.cooked!
-          t.close
-        end
+        Signal::TSTP.reset
+        shape_pointer(VTUtil::PointerShape::Default)
+        @session.stop(reason == :quit ? @model.view : "")
         @on_stop.each(&.call)
       end
       reason
@@ -376,23 +438,9 @@ module TUIUtil
 
     # Writes *shape* when the terminal does not show it already.
     private def shape_pointer(shape : VTUtil::PointerShape) : Nil
-      return if shape == @shape || !@mouse || !@tty
+      return if shape == @shape || !@mouse || !@session.tty
       @shape = shape
       @output << "\e]22;" << (shape.default? ? "" : shape.css) << "\e\\"
-      @output.flush
-    end
-
-    private def report_mouse(on : Bool) : Nil
-      return unless @mouse && @tty
-      shape_pointer(VTUtil::PointerShape::Default) unless on
-      start, stop = if @hover
-                      {HOVER_ON, HOVER_OFF}
-                    elsif @drag
-                      {DRAG_ON, DRAG_OFF}
-                    else
-                      {MOUSE_ON, MOUSE_OFF}
-                    end
-      @output << (on ? start : stop)
       @output.flush
     end
 
@@ -430,16 +478,25 @@ module TUIUtil
           msg.cmds.each { |c| execute(c) }
           next
         when ExecMsg
-          others = await_answer(locator)
-          spawn { others.each { |other| send(other) } } unless others.empty?
+          settle(locator)
           msg = exec(msg, renderer) || next
+        when SuspendMsg
+          settle(locator)
+          suspend
+          msg = resize(size_msg, renderer)
+        when ScreenMsg
+          next if msg.alt? == renderer.alt_screen?
+          settle(locator)
+          renderer.alt_screen = msg.alt?
+          msg = resize(size_msg, renderer)
+        when PrintMsg
+          renderer.print_above(msg.text)
+          next
+        when AskClipboardMsg
+          ask_clipboard
+          next
         when ResizeMsg
-          # The terminal may have reflowed the frame, even when it is back at the same size.
-          renderer.invalidate if @resized
-          @resized = false
-          @pointer = nil
-          width, height = msg.width, msg.height
-          @on_resize.each(&.call(width, height))
+          resize(msg, renderer)
         when MouseMsg
           msg = locator.locate(msg) { expect_answer(locator.question) } || next
         when CursorMsg
@@ -453,6 +510,53 @@ module TUIUtil
         end
         update(msg, renderer).try { |reason| return reason }
       end
+    end
+
+    # Closes an open cursor query before the terminal changes hands, and sends on what arrived meanwhile.
+    private def settle(locator : MouseLocator) : Nil
+      others = await_answer(locator)
+      spawn { others.each { |other| send(other) } } unless others.empty?
+    end
+
+    private def resize(msg : ResizeMsg, renderer : Renderer) : ResizeMsg
+      # The terminal may have reflowed the frame, even when it is back at the same size.
+      renderer.invalidate if @resized
+      @resized = false
+      @pointer = nil
+      width, height = msg.width, msg.height
+      @on_resize.each(&.call(width, height))
+      msg
+    end
+
+    private def ask_clipboard : Nil
+      return unless @session.tty
+      @parser.expect_clipboard = true
+      @output << Clipboard::ASK
+      @output.flush
+    end
+
+    private def trap_suspend : Nil
+      Signal::TSTP.trap { @channel.send(SuspendMsg.new) }
+    end
+
+    # Restores the terminal, stops the process group as the shell expects of a job, and takes the terminal back once
+    # it continues.
+    private def suspend : Nil
+      release
+      Signal::TSTP.reset
+      Process.signal(Signal::TSTP, 0)
+      trap_suspend
+      take
+    end
+
+    private def release : Nil
+      shape_pointer(VTUtil::PointerShape::Default)
+      @session.stop
+    end
+
+    private def take : Nil
+      @session.start
+      spawn_reader
     end
 
     # Gives *msg* to the model and draws the result; returns why the program ends, if it does.
@@ -470,12 +574,7 @@ module TUIUtil
 
     # Releases the terminal, runs the process in the foreground, then takes the terminal back.
     private def exec(msg : ExecMsg, renderer : Renderer) : Msg?
-      report_mouse(false)
-      renderer.stop("")
-      @tty.try do |t|
-        t.cooked!
-        t.close
-      end
+      release
       success = begin
         status = Process.run(msg.argv[0], msg.argv[1..], input: Process::Redirect::Inherit,
           output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
@@ -483,13 +582,7 @@ module TUIUtil
       rescue IO::Error | File::Error
         false
       end
-      if @input
-        @tty = tty = Term.open_input
-        tty.try(&.raw!)
-        spawn_reader(tty) if tty
-      end
-      renderer.start
-      report_mouse(true)
+      take
       draw(renderer)
       msg.callback.call(success)
     end
@@ -515,18 +608,26 @@ module TUIUtil
       end
     end
 
-    private def send_size(tty : IO::FileDescriptor?) : Nil
-      size = Term.size(@output) || tty.try { |t| Term.size(t) } || {80, 24}
-      @channel.send(ResizeMsg.new(size[0], size[1])) unless @done
+    private def send_size : Nil
+      @channel.send(size_msg) unless @done
     end
 
-    # Reads input from *tty*, which must already be raw.
-    private def spawn_reader(tty : IO::FileDescriptor) : Nil
+    private def size_msg : ResizeMsg
+      width, height = Term.size(@output) || @session.tty.try { |tty| Term.size(tty) } || {80, 24}
+      if (max = @max_height) && !@session.renderer.alt_screen?
+        height = Math.min(height, max)
+      end
+      ResizeMsg.new(width, height)
+    end
+
+    # Reads input from the session's terminal, which must already be raw.
+    private def spawn_reader : Nil
+      return unless tty = @session.tty
       # Bytes typed before the terminal went raw passed the cooked line discipline, which turned enter into a
       # newline; give those back their carriage return so enter typed ahead still submits.
-      cooked = Term.pending(tty)
+      cooked = @session.cooked
+      parser = @parser = InputParser.new
       spawn do
-        parser = @parser = InputParser.new
         Program.read_input(tty, parser, cooked) do |msgs|
           msgs.each { |m| @channel.send(m) unless @done }
           !@done

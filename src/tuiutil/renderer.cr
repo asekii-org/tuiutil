@@ -1,5 +1,5 @@
 module TUIUtil
-  # Draws frames inline below the cursor, repainting the lines that changed in place.
+  # Draws frames inline below the cursor or on the alternate screen, repainting the lines that changed in place.
   class Renderer
     HIDE_CURSOR = "\e[?25l"
     SHOW_CURSOR = "\e[?25h"
@@ -11,6 +11,9 @@ module TUIUtil
     CLEAR_BELOW = "\e[J"
     CURSOR_HOME = "\e[H"
     CURSOR_ASK  = "\e[6n"
+    # Synchronized output: the terminal shows what comes between the two at once.
+    SYNC_ON  = "\e[?2026h"
+    SYNC_OFF = "\e[?2026l"
     # The kitty keyboard protocol, with keys that tell esc, alt and ctrl apart and with the shifted character.
     KITTY_ON  = "\e[>5u"
     KITTY_OFF = "\e[<u"
@@ -32,10 +35,19 @@ module TUIUtil
     @top : Int32? = nil
     # How far the cursor was below the frame's first line when its position was asked for.
     @asked : Int32? = nil
+    # Text to print on the main screen once the alternate one is left.
+    @above = [] of String
+    @syncing = false
 
-    def initialize(@io : IO::FileDescriptor, *, @alt_screen : Bool = false, term : String? = ENV["TERM"]?)
+    getter? alt_screen : Bool
+    # The most rows an inline frame takes; it loses lines at the top beyond that.
+    getter max_height : Int32?
+
+    def initialize(@io : IO::FileDescriptor, *, @alt_screen : Bool = false, @max_height : Int32? = nil,
+                   term : String? = ENV["TERM"]?)
       @profile = Ansi::Profile.detect(@io, ENV.to_h)
       @keys_on, @keys_off = Renderer.keyboard(term)
+      @sync = !@keys_on.empty?
     end
 
     # Returns the sequences that turn the better key reports on and off for the terminal named *term*.
@@ -71,10 +83,14 @@ module TUIUtil
       # Terminals drop blank cells when they reflow, so padding would make rewinding count rows that are gone.
       lines = lines.map { |l| Renderer.trim(l) }
       dropped = 0
-      if rows > 0 && lines.size > rows
+      limit = rows
+      if !@alt_screen && (max = @max_height)
+        limit = rows > 0 ? Math.min(rows, max) : max
+      end
+      if limit > 0 && lines.size > limit
         # The alternate screen clips the frame at the bottom; inline frames drop lines from the top.
-        dropped = lines.size - rows unless @alt_screen
-        lines = lines[dropped, rows]
+        dropped = lines.size - limit unless @alt_screen
+        lines = lines[dropped, limit]
       end
       closed = lines.all? { |l| Renderer.closed?(l) }
       # A line that leaves a style open colours the ones below it, so those cannot be skipped.
@@ -89,8 +105,43 @@ module TUIUtil
       @cols = cols
       @rows = rows
       return if frame.empty?
-      @io << frame
+      synchronize { @io << frame }
+    end
+
+    # Prints *text* above the inline frame, where it scrolls away with the terminal's history, and draws the frame
+    # again. On the alternate screen the text waits until the main screen is back.
+    def print_above(text : String) : Nil
+      if @alt_screen
+        @above << text
+        return
+      end
+      frame = @last_frame
+      synchronize do
+        @io << String.build { |io| write_above(io, text) }
+        @lines = [] of String
+        invalidate
+        render(frame) if frame
+      end
+    end
+
+    # Moves the frame to the alternate screen or back; the next `#render` draws it there.
+    def alt_screen=(on : Bool) : Bool
+      return on if on == @alt_screen
+      # kitty keeps the key flags of each screen apart.
+      @io << @keys_off
+      if on
+        @io << String.build { |io| clear(io) } << ALT_SCREEN << CURSOR_HOME
+      else
+        @io << MAIN_SCREEN
+      end
+      @alt_screen = on
+      @io << @keys_on << HIDE_CURSOR
+      @lines = [] of String
+      @dropped = 0
+      invalidate
+      flush_above unless on
       @io.flush
+      on
     end
 
     # Makes the next `#render` draw every line, as after something else wrote to the screen.
@@ -105,13 +156,10 @@ module TUIUtil
       @io << @keys_off
       if @alt_screen
         @io << MAIN_SCREEN
+        flush_above
       else
         if view.empty?
-          clear = String.build do |io|
-            rewind(io, Term.size(@io).try(&.[0]) || 0)
-            io << CLEAR_LINE << CLEAR_BELOW
-          end
-          @io << clear
+          @io << String.build { |io| clear(io) }
         else
           render(view)
           @io << "\r\n"
@@ -153,6 +201,40 @@ module TUIUtil
     def forget_position : Nil
       @top = nil
       @asked = nil
+    end
+
+    # Writes what the block writes as one update of the screen.
+    private def synchronize(&) : Nil
+      outer = @syncing
+      @syncing = true
+      @io << SYNC_ON if @sync && !outer
+      yield
+    ensure
+      unless outer
+        @syncing = false
+        @io << SYNC_OFF if @sync
+        @io.flush
+      end
+    end
+
+    # Clears the previous frame and leaves the cursor where it began.
+    private def clear(io : IO) : Nil
+      rewind(io, Term.size(@io).try(&.[0]) || 0)
+      io << CLEAR_LINE << CLEAR_BELOW
+    end
+
+    private def write_above(io : IO, text : String) : Nil
+      clear(io)
+      write_lines(io, text)
+    end
+
+    private def flush_above : Nil
+      @above.each { |text| write_lines(@io, text) }
+      @above.clear
+    end
+
+    private def write_lines(io : IO, text : String) : Nil
+      @profile.convert(text).split('\n') { |line| io << line << "\e[m\r\n" }
     end
 
     # Returns the output that draws all of *lines* over the previous frame. Unless they are *closed*, it ends any
