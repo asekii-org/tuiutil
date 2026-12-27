@@ -86,6 +86,21 @@ module TUIUtil
       end
     end
 
+    # Returns this color mixed with *other*; *amount* is the share of *other*, from 0 to 1.
+    #
+    # The result is always 24-bit. Basic and indexed colors count with their xterm
+    # default values, not with the colors the terminal is set to.
+    def blend(other : Color, amount : Float64) : Color
+      amount = amount.clamp(0.0, 1.0)
+      r1, g1, b1 = rgb
+      r2, g2, b2 = other.rgb
+      Color.rgb(mix(r1, r2, amount), mix(g1, g2, amount), mix(b1, b2, amount))
+    end
+
+    private def mix(from : Int32, to : Int32, amount : Float64) : Int32
+      (from + (to - from) * amount).round.to_i
+    end
+
     # Returns the SGR parameters that select this color as foreground.
     def fg_sgr : String
       sgr(30, 90, 38)

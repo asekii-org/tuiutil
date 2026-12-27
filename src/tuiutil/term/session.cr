@@ -14,6 +14,8 @@ module TUIUtil
     FOCUS_OFF = "\e[?1004l"
 
     getter renderer : Renderer
+    # The terminal's side of drags to and from other windows.
+    getter drag_drop : DragDrop::Client
     # The terminal keys are read from, nil without one.
     getter tty : IO::FileDescriptor?
     # How many bytes were typed before the terminal went raw.
@@ -22,12 +24,15 @@ module TUIUtil
     getter? started = false
 
     # *mouse* reports presses and the wheel, *drag* adds moves with a button held, *hover* all moves; both need
-    # *mouse*. *focus* reports a `FocusMsg` when the terminal gains or loses focus. *max_height* limits the rows of
-    # an inline frame.
+    # *mouse*. *focus* reports a `FocusMsg` when the terminal gains or loses focus. *drops* takes
+    # drags from other windows and *drag_out* lets the user drag things to them; see `DragDrop`. *max_height* limits
+    # the rows of an inline frame.
     def initialize(@output : IO::FileDescriptor = STDERR, *, alt_screen : Bool = false, @input : Bool = true,
                    @mouse : Bool = false, @drag : Bool = false, @hover : Bool = false, @focus : Bool = false,
+                   drops : Bool = false, drag_out : Bool = false,
                    max_height : Int32? = nil)
       @renderer = Renderer.new(@output, alt_screen: alt_screen, max_height: max_height)
+      @drag_drop = DragDrop::Client.new(@output, drops: drops, drag_out: drag_out)
     end
 
     # Takes the terminal, yields the session and restores the terminal however the block ends. SIGINT, SIGTERM and
@@ -92,8 +97,13 @@ module TUIUtil
     # Yields every message read from the terminal until it closes.
     def each_message(& : Msg ->) : Nil
       return unless tty = @tty
-      Program.read_input(tty, InputParser.new, @cooked) do |msgs|
-        msgs.each { |msg| yield msg }
+      parser = InputParser.new
+      parser.expect_drag_drop = @drag_drop.enabled?
+      Program.read_input(tty, parser, @cooked) do |msgs|
+        msgs.each do |msg|
+          msg = @drag_drop.receive(msg.body) || next if msg.is_a?(DragDrop::Report)
+          yield msg
+        end
         @started
       end
     end
@@ -111,6 +121,7 @@ module TUIUtil
         @output << (on ? start : stop)
       end
       @output << (on ? FOCUS_ON : FOCUS_OFF) if @focus
+      on ? @drag_drop.announce : @drag_drop.withdraw
       @output.flush
     end
   end

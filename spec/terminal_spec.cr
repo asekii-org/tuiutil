@@ -24,6 +24,23 @@ private module App
     end
   end
 
+  # Takes a drop of text and reports it.
+  class DropModel < Model
+    def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+      case msg
+      when TUIUtil::DragMsg
+        App.report("drag #{msg.kind} #{msg.x} #{msg.y}")
+        return TUIUtil::DragDrop.read_cmd("text/plain") if msg.dropped?
+        TUIUtil::DragDrop.accept_cmd(["text/plain"]) if msg.moved?
+      when TUIUtil::DropDataMsg
+        App.report("data #{msg.text}")
+        TUIUtil::DragDrop.finish_cmd
+      else
+        super
+      end
+    end
+  end
+
   def self.report(line : String) : Nil
     STDOUT.puts line
     STDOUT.flush
@@ -41,6 +58,7 @@ private module App
     case name
     when "plain" then TUIUtil::Program.new(Model.new).run
     when "focus" then TUIUtil::Program.new(Model.new, focus: true).run
+    when "drop"  then TUIUtil::Program.new(DropModel.new, alt_screen: true, drops: true).run
     when "typed"
       report("ready")
       until TUIUtil::Term.pending(STDIN) > 0
@@ -227,6 +245,35 @@ describe "focus events" do
       screen.wait_written("\e[?25h")
       screen.written.should_not contain(TUIUtil::Session::FOCUS_ON)
       screen.written.should_not contain(TUIUtil::Session::FOCUS_OFF)
+    end
+  end
+end
+
+describe "drag and drop" do
+  it "reaches the model of a program that takes drops" do
+    Screen.open("drop") do |screen|
+      screen.wait_written("\e]72;t=a\e\\")
+      screen.type("\e]72;t=m:x=1:y=2:o=1;text/plain\e\\")
+      screen.wait_report("drag Moved 1 2")
+      screen.wait_written("\e]72;t=m:o=1;text/plain\e\\")
+      screen.type("\e]72;t=M:x=1:y=2:o=1;text/plain\e\\")
+      screen.wait_written("\e]72;t=r:x=1\e\\")
+      screen.type("\e]72;t=r:x=1:m=1;aGk=\e\\\e]72;t=r:x=1:m=0;\e\\")
+      screen.wait_report("data hi")
+      screen.wait_written("\e]72;t=r:o=1\e\\")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.wait_written("\e]72;t=A\e\\")
+    end
+  end
+
+  it "is off by default" do
+    Screen.open("plain") do |screen|
+      screen.wait_written("drawn")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.wait_written("\e[?25h")
+      screen.written.should_not contain("\e]72;")
     end
   end
 end

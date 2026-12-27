@@ -68,7 +68,7 @@ module TUIUtil
     end
   end
 
-  # Turns terminal input bytes into key, mouse, paste, focus and clipboard messages.
+  # Turns terminal input bytes into key, mouse, paste, focus, clipboard and drag messages.
   #
   # It reads the legacy encodings of xterm, rxvt and the Linux console, xterm's modifyOtherKeys
   # (`CSI 27 ; mods ; code ~`) and the kitty keyboard protocol (`CSI code ; mods u`).
@@ -76,7 +76,8 @@ module TUIUtil
     PASTE_START = "\e[200~"
     PASTE_END   = "\e[201~"
     # Begins the terminal's answer to a clipboard request.
-    CLIPBOARD_START = "\e]52;"
+    CLIPBOARD_START         = "\e]52;"
+    private DRAG_DROP_START = "\e]72;"
 
     CSI_FINALS = {
       'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
@@ -140,7 +141,7 @@ module TUIUtil
 
     @pending = Bytes.empty
     @paste : IO::Memory? = nil
-    # The clipboard reply read so far, without its introducer.
+    # The clipboard or drag reply read so far, without its introducer.
     @reply : IO::Memory? = nil
 
     # Whether the next `ESC[row;colR` answers a cursor query. Otherwise it is F3 with modifiers, which some
@@ -152,8 +153,12 @@ module TUIUtil
     # :nodoc:
     property? expect_clipboard : Bool = false
 
+    # :nodoc:
+    # Set while the terminal may report drags.
+    property? expect_drag_drop : Bool = false
+
     # Returns whether bytes of an unfinished sequence wait for the rest, outside a paste or
-    # clipboard reply.
+    # clipboard or drag reply.
     #
     # A reader that sees this should call `#feed` with *flush* once no more bytes come within a short time.
     def pending? : Bool
@@ -204,7 +209,7 @@ module TUIUtil
       buf.size
     end
 
-    # Adds the bytes of a clipboard reply from *i* on to *reply* and returns where parsing goes on.
+    # Adds the bytes of a clipboard or drag reply from *i* on to *reply* and returns where parsing goes on.
     private def take_reply(buf : Bytes, i : Int32, reply : IO::Memory, msgs : Array(Msg)) : Int32
       j = i
       while j < buf.size && buf[j] != 0x07 && buf[j] != 0x1b
@@ -225,9 +230,18 @@ module TUIUtil
         j += 1
       end
       @reply = nil
-      @expect_clipboard = false
-      Clipboard.parse(String.new(reply.to_slice)).try { |text| msgs << ClipboardMsg.new(text) }
+      body = String.new(reply.to_slice)
+      if body.starts_with?("72;")
+        msgs << DragDrop::Report.new(body)
+      else
+        @expect_clipboard = false
+        Clipboard.parse(body).try { |text| msgs << ClipboardMsg.new(text) }
+      end
       j + 1
+    end
+
+    private def starts?(buf : Bytes, i : Int32, introducer : String) : Bool
+      buf.size - i >= introducer.bytesize && buf[i, introducer.bytesize] == introducer.to_slice
     end
 
     # Returns the index of *needle* in *buf* at or after *from*, or nil.
@@ -326,8 +340,8 @@ module TUIUtil
         msgs << KeyMsg.new(Key.new("esc"))
         1
       else
-        if @expect_clipboard && buf.size - i >= CLIPBOARD_START.bytesize &&
-           buf[i, CLIPBOARD_START.bytesize] == CLIPBOARD_START.to_slice
+        if (@expect_clipboard && starts?(buf, i, CLIPBOARD_START)) ||
+           (@expect_drag_drop && starts?(buf, i, DRAG_DROP_START))
           @reply = IO::Memory.new
           return 2
         end
