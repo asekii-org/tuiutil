@@ -93,7 +93,8 @@ end
 | `TUIUtil.join_horizontal(pos, *blocks)`     | puts blocks next to each other   |
 | `TUIUtil.join_vertical(pos, *blocks)`       | stacks blocks                    |
 | `TUIUtil.place(width, height, h, v, block)` | places a block in a larger space |
-| `TUIUtil.overlay(base, box, width, height)` | draws a box over a view          |
+| `TUIUtil.overlay(base, box, width, height)` | draws a box over the middle      |
+| `TUIUtil.overlay(base, box, x: x, y: y)`    | draws a box over a place         |
 
 Positions are `Pos::TOP`, `Pos::BOTTOM`, `Pos::CENTER`, `Pos::LEFT` and
 `Pos::RIGHT`. `Table.new(headers, rows).render` draws a table.
