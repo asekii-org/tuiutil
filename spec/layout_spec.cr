@@ -114,6 +114,83 @@ describe TUIUtil::Layout do
     end
   end
 
+  describe ".fits?" do
+    it "needs fixed sizes whole, minimums and gaps" do
+      sizes = [Size.cells(20), Size.fill(min: 40)]
+      Layout.fits?(sizes, 61).should be_true
+      Layout.fits?(sizes, 60).should be_false
+      Layout.fits?(sizes, 60, 0).should be_true
+      Layout.fits?([Size.cells(20, max: 5)], 5).should be_true
+      Layout.fits?([Size.fill, Size.fill], 0).should be_false
+      Layout.fits?([] of Size, 0).should be_true
+    end
+
+    it "sees a ratio take the cells of a later size" do
+      Layout.fits?([Size.ratio(0.9), Size.cells(20)], 40, 0).should be_false
+      Layout.fits?([Size.ratio(0.5), Size.cells(20)], 40, 0).should be_true
+    end
+  end
+
+  describe ".tabs" do
+    bar = Rect.new(2, 1, 10, 1)
+
+    it "starts at the first tab while the active one fits" do
+      Layout.tabs(bar, [4, 4, 4], 1).should eq [Rect.new(2, 1, 4, 1), Rect.new(7, 1, 4, 1), Rect.new(12, 1, 0, 1)]
+      Layout.tabs(bar, [4, 9], nil).should eq [Rect.new(2, 1, 4, 1), Rect.new(7, 1, 5, 1)]
+      Layout.tabs(bar, [] of Int32, nil).should be_empty
+    end
+
+    it "scrolls to the active tab" do
+      Layout.tabs(bar, [4, 4, 4], 2).should eq [Rect.new(2, 1, 0, 1), Rect.new(2, 1, 4, 1), Rect.new(7, 1, 4, 1)]
+      Layout.tabs(bar, [4, 30, 4], 1).map(&.width).should eq [0, 10, 0]
+    end
+
+    it "raises without a tab at the active place" do
+      expect_raises(IndexError) { Layout.tabs(bar, [4], 1) }
+      expect_raises(IndexError) { Layout.tabs(bar, [4], -1) }
+    end
+
+    it "keeps tabs in order within the area and the active one in view" do
+      random = Random.new(7)
+      2000.times do
+        widths = Array.new(random.rand(1..8)) { random.rand(1..15) }
+        width, gap, active = random.rand(1..40), random.rand(0..3), random.rand(widths.size)
+        rects = Layout.tabs(Rect.new(3, 0, width, 1), widths, active, gap: gap)
+        rects.each { |r| (r.x >= 3 && r.width >= 0 && r.right <= 3 + width).should be_true }
+        rects.each_cons_pair { |a, b| (a.right <= b.x).should be_true }
+        rects[active].width.should eq Math.min(widths[active], width)
+      end
+    end
+  end
+
+  describe ".stack" do
+    area = Rect.new(1, 2, 20, 10)
+
+    it "opens the body below the active title" do
+      titles, body = Layout.stack(area, 3, 1) || fail "no room"
+      titles.should eq [Rect.new(1, 2, 20, 1), Rect.new(1, 3, 20, 1), Rect.new(1, 11, 20, 1)]
+      body.should eq Rect.new(1, 4, 20, 7)
+    end
+
+    it "shows only titles when none is active" do
+      titles, body = Layout.stack(area, 2, nil) || fail "no room"
+      titles.map(&.y).should eq [2, 3]
+      body.should eq Rect.new(1, 4, 20, 0)
+      Layout.stack(area, 0, nil).should eq({[] of Rect, Rect.new(1, 2, 20, 0)})
+    end
+
+    it "returns nil when the area is too low" do
+      Layout.stack(area, 9, 0).should_not be_nil
+      Layout.stack(area, 10, 0).should be_nil
+      Layout.stack(area, 10, nil).should_not be_nil
+      Layout.stack(area, 11, nil).should be_nil
+    end
+
+    it "raises without a title at the active place" do
+      expect_raises(IndexError) { Layout.stack(area, 2, 2) }
+    end
+  end
+
   describe ".grid" do
     grid = Layout.grid(Rect.new(0, 0, 21, 11), [Size.fill, Size.fill], [Size.cells(3), Size.fill], row_gap: 1)
 

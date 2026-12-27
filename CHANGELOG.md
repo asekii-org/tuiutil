@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.6.0] - 2026-12-27
+
+### Added
+
+- layout: add tabs, stacks and a fit check
+
 ## [0.5.1] - 2026-12-27
 
 ### Fixed

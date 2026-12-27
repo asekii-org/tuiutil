@@ -1,7 +1,7 @@
 ---
 title: Behaviours
 description: Add focus, selection, scrolling, drags and undo to views you draw yourself.
-tags: [behaviours, mouse, focus, selection, scroll]
+tags: [behaviours, mouse, focus, selection, scroll, tabs]
 ---
 
 # Behaviours
@@ -17,6 +17,7 @@ reads the terminal: pass it messages, look at the result, and draw its state.
 | `Drag`          | follows a target from press to drop                          |
 | `Divider`       | drags the divider between two parts of a layout              |
 | `Focus`         | moves around a ring with tab, traps the focus in a dialog    |
+| `Tabs`          | keeps open tabs and the active one, reorders them            |
 | `Selection`     | moves a cursor over a list, marks items, skips disabled ones |
 | `TextSelection` | selects characters, words or lines with the mouse            |
 | `Scroll`        | keeps the offsets of a window over longer or wider content   |
@@ -108,6 +109,24 @@ focus.move(:left) { |item| @regions.rect(item) }
 ```
 
 `trap` keeps the focus among the items of a dialog until `release`.
+
+## Tabs
+
+`Tabs` keeps the open items in order and which one is active. Items must differ
+from each other.
+
+```crystal
+tabs = TUIUtil::Tabs.new(["one", "two"])
+tabs.open("three")    # added after the active tab, and activated
+tabs.next             # goes around the ends, as does previous
+tabs.move("three", 0) # the active tab stays active
+tabs.close("one")
+```
+
+Closing the active tab activates the one after it, or the one before it at the
+end. `Tabs` handles no messages: bind keys with [`Keys`](input.md#binding-keys),
+activate on a click of `Press`, and move on a drop of `Drag`.
+[`Layout.tabs` and `Layout.stack`](layout.md#tabs-and-stacks) place the titles.
 
 ## Drags
 

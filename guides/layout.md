@@ -1,7 +1,7 @@
 ---
 title: Layout
-description: Split space into parts, grids and rows, place popups, and cut views to fit.
-tags: [layout, size, resize, grid, popup]
+description: Split space into parts, grids, tabs and rows, adapt to small screens, place popups, and cut views to fit.
+tags: [layout, size, resize, grid, tabs, stack, popup]
 ---
 
 # Layout
@@ -60,6 +60,56 @@ hints. Rows can go on past the bottom of the area.
 places = Layout.flow(area, tags.map { |tag| Ansi.width(tag) })
 needed = places.last.bottom - area.y
 ```
+
+## Tabs and stacks
+
+Parts that share one place show one at a time. [`Tabs`](behaviours.md#tabs)
+keeps which one. `Layout.tabs` places their titles side by side and scrolls so
+that the active one shows. Titles out of view get an empty rectangle.
+
+```crystal
+bar, body = Layout.split(screen, :column, [Size.cells(1), Size.fill], 0)
+widths = tabs.items.map { |item| Ansi.width(item) }
+places = Layout.tabs(bar, widths, tabs.index)
+tabs.items.each_with_index { |item, i| regions.add(item, places[i]) }
+```
+
+Draw each title cut to the width of its place, so that clicks match the view.
+
+`Layout.stack` gives every title its own row and opens the body below the
+active one. It returns `nil` when the area is too low, where tabs still fit:
+
+```crystal
+if stack = Layout.stack(screen, tabs.items.size, tabs.index)
+  titles, body = stack
+else
+  bar, body = Layout.split(screen, :column, [Size.cells(1), Size.fill], 0)
+  titles = Layout.tabs(bar, widths, tabs.index)
+end
+```
+
+## Small screens
+
+When minimums don't fit, `split` starves the later parts. `Layout.fits?` tells
+beforehand, so you can pick another arrangement:
+
+```crystal
+wide = [Size.cells(20), Size.fill(min: 40)]
+tall = [Size.cells(8), Size.fill(min: 10)]
+
+if Layout.fits?(wide, screen.width)
+  side, main = Layout.split(screen, :row, wide)
+elsif Layout.fits?(tall, screen.height)
+  side, main = Layout.split(screen, :column, tall)
+else
+  # show one part at a time, with tabs
+end
+```
+
+- Keep separate sizes for each arrangement, also when dividers change them: 20
+  columns suit a sidebar, 20 rows don't.
+- Before showing tabs, activate the part with the focus: `tabs.activate(part)`.
+  When the tab changes, move the focus along: `focus.focus(part)`.
 
 ## Popups
 

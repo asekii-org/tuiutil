@@ -300,6 +300,81 @@ module TUIUtil
       lengths
     end
 
+    # Returns whether *total* cells, less *gap* cells between each two, have room for every one of *sizes*: all the
+    # cells of a fixed size, and the minimum of a ratio or a fill.
+    #
+    # Use it to pick another arrangement when a split would starve its later parts.
+    #
+    # ```
+    # sizes = [TUIUtil::Size.cells(20), TUIUtil::Size.fill(min: 40)]
+    # TUIUtil::Layout.fits?(sizes, 61) # => true
+    # TUIUtil::Layout.fits?(sizes, 60) # => false
+    # ```
+    def self.fits?(sizes : Array(Size), total : Int32, gap : Int32 = 1) : Bool
+      return true if sizes.empty?
+      return false if total < gap * (sizes.size - 1)
+      lengths, _ = settle(sizes, total, gap)
+      sizes.each_with_index.all? do |size, i|
+        lengths[i] >= (size.kind.cells? ? size.limit(size.value.to_i) : size.min)
+      end
+    end
+
+    # Returns the places in *area* of tabs of *widths* cells side by side, scrolled so that the one at *active* shows.
+    #
+    # Tabs out of view get an empty rectangle, and one that reaches past the right edge is cut. Raises `IndexError`
+    # when there is no tab at *active*.
+    #
+    # ```
+    # bar = TUIUtil::Rect.new(0, 0, 10, 1)
+    # TUIUtil::Layout.tabs(bar, [4, 4, 4], 2).map(&.width) # => [0, 4, 4]
+    # ```
+    def self.tabs(area : Rect, widths : Array(Int32), active : Int32?, *, gap : Int32 = 1) : Array(Rect)
+      room = Math.max(0, area.width)
+      widths = widths.map(&.clamp(0, room))
+      first = active ? first_tab(widths, active, room, gap) : 0
+      edge = area.x + room
+      x = area.x
+      widths.map_with_index do |width, i|
+        next Rect.new(area.x, area.y, 0, area.height) if i < first
+        start = Math.min(x, edge)
+        x += width + gap
+        Rect.new(start, area.y, Math.min(width, edge - start), area.height)
+      end
+    end
+
+    # Returns the places in *area* of *count* title rows and of the body, which opens below the title at *active*.
+    #
+    # The body is empty when *active* is nil. Returns nil when *area* is too low for the titles and a row of the body;
+    # `.tabs` needs only one row. Raises `IndexError` when there is no title at *active*.
+    #
+    # ```
+    # titles, body = TUIUtil::Layout.stack(TUIUtil::Rect.new(0, 0, 20, 10), 3, 1) || return
+    # titles.map(&.y) # => [0, 1, 9]
+    # body            # => Rect(@x=0, @y=2, @width=20, @height=7)
+    # ```
+    def self.stack(area : Rect, count : Int32, active : Int32?) : {Array(Rect), Rect}?
+      raise IndexError.new if active && !(0 <= active < count)
+      return nil if area.height < (active ? count + 1 : count)
+      height = active ? area.height - count : 0
+      above = active ? active + 1 : count
+      titles = Array.new(count) do |i|
+        Rect.new(area.x, area.y + i + (i < above ? 0 : height), area.width, 1)
+      end
+      {titles, Rect.new(area.x, area.y + above, area.width, height)}
+    end
+
+    # Returns the first tab to show so that those up to *active* fit in *room* cells.
+    private def self.first_tab(widths : Array(Int32), active : Int32, room : Int32, gap : Int32) : Int32
+      raise IndexError.new unless 0 <= active < widths.size
+      first = active
+      used = widths[active]
+      while first > 0 && used + gap + widths[first - 1] <= room
+        first -= 1
+        used += gap + widths[first]
+      end
+      first
+    end
+
     # Returns the first cell and the length of each of *sizes* in *total* cells from *start*.
     private def self.spans(sizes : Array(Size), start : Int32, total : Int32, gap : Int32,
                            justify : Justify) : Array({Int32, Int32})
