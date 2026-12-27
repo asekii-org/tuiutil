@@ -17,7 +17,7 @@ For people and agents who change tuiutil itself.
 | `src/tuiutil/text_cursor.cr` | place, shape and color of the cursor     |
 | `src/tuiutil/key*.cr`        | input parser, keys, key map              |
 | `src/tuiutil/ansi/`          | scanner, SGR, color profiles, text width |
-| `src/tuiutil/term/`          | raw mode, size, queries, `Session`       |
+| `src/tuiutil/term/`          | raw mode, size, `Session`, `Status`      |
 | `src/tuiutil/clipboard.cr`   | clipboard programs and OSC 52            |
 | `src/tuiutil/drag_drop.cr`   | desktop drags, OSC 72                    |
 | `src/tuiutil/layout.cr`      | `Rect`, `Size`, `Axis`, `Layout`         |
