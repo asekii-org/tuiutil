@@ -242,6 +242,69 @@ describe TUIUtil::Selection do
     selection.cursor.should eq 0
   end
 
+  it "moves by pages once their size is set" do
+    selection = TUIUtil::Selection.new(10, wrap: true)
+    selection.handle(key("pgdown")).ignored?.should be_true
+    selection.page = 4
+    selection.handle(key("pgdown")).moved?.should be_true
+    selection.cursor.should eq 4
+    selection.handle(key("pgdown"))
+    selection.handle(key("pgdown")).moved?.should be_true
+    selection.cursor.should eq 9
+    selection.handle(key("pgdown")).stayed?.should be_true
+    selection.handle(key("pgup"))
+    selection.cursor.should eq 5
+    selection.handle(key("shift+pgup")).ignored?.should be_true
+  end
+
+  it "marks a range with shift and takes it back" do
+    selection = TUIUtil::Selection.new(8, wrap: true, limit: Int32::MAX)
+    selection.toggle(3)
+    selection.move_to(1)
+    3.times { selection.handle(key("shift+down")).moved?.should be_true }
+    selection.marked.should eq [1, 2, 3, 4]
+    2.times { selection.handle(key("shift+up")) }
+    selection.marked.should eq [1, 2, 3]
+    selection.handle(key("shift+home"))
+    selection.marked.should eq [0, 1, 3]
+    selection.handle(key("shift+up")).stayed?.should be_true
+    selection.cursor.should eq 0
+    selection.handle(key("shift+end"))
+    selection.marked.should eq (1..7).to_a
+    selection.handle(key("home"))
+    selection.handle(key("shift+down"))
+    selection.marked.should eq (0..7).to_a
+  end
+
+  it "extends a range to a click and starts another after a move" do
+    selection = TUIUtil::Selection.new(9, limit: Int32::MAX)
+    selection.move_to(4)
+    selection.extend_to(6).moved?.should be_true
+    selection.extend_to(2)
+    selection.marked.should eq [2, 3, 4]
+    selection.move_to(7)
+    selection.extend_to(8)
+    selection.marked.should eq [2, 3, 4, 7, 8]
+    selection.clear
+    selection.extend_to(8).toggled?.should be_true
+    selection.extend_to(8).stayed?.should be_true
+    selection.marked.should eq [8]
+  end
+
+  it "passes over disabled items in a range and keeps to the limit" do
+    selection = TUIUtil::Selection.new(6, limit: 2) { |index| index != 1 }
+    selection.handle(key("shift+down"))
+    selection.cursor.should eq 2
+    selection.handle(key("shift+end"))
+    selection.cursor.should eq 5
+    selection.marked.should eq [0, 2]
+    one = TUIUtil::Selection.new(3, limit: 1)
+    one.handle(key("shift+down")).ignored?.should be_true
+    one.extend_to(2).stayed?.should be_true
+    one.cursor.should eq 0
+    TUIUtil::Selection.new(0, limit: 5).extend_to(3).stayed?.should be_true
+  end
+
   it "marks up to the limit" do
     many = TUIUtil::Selection.new(4, limit: 2)
     many.handle(key("space")).toggled?.should be_true

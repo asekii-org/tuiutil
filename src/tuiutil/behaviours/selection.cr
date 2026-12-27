@@ -27,8 +27,13 @@ module TUIUtil
     getter limit : Int32
     # Whether single steps go on at the other end of the list.
     getter? wrap : Bool
+    # How many items page up and page down move by, usually the rows that show; 0 ignores both keys.
+    property page : Int32 = 0
 
     @marked = Set(Int32).new
+    # Where the range being marked starts, and the marks there were before it.
+    @anchor : Int32? = nil
+    @kept = Set(Int32).new
     @enabled : (Int32 -> Bool)?
 
     # Puts the cursor on the first item. A *limit* of 0 marks none, `Int32::MAX` any number.
@@ -45,16 +50,27 @@ module TUIUtil
       refresh
     end
 
-    # Moves the cursor for up, down, home and end; space marks when `#limit` allows it.
+    # Moves the cursor for up, down, home and end, and for page up and page down when `#page` is set; space marks
+    # when `#limit` allows it.
+    #
+    # With shift, the same keys mark the items they pass, as `#extend_to` does, when the limit is above 1.
     def handle(msg : Msg) : Result
       return Result::Ignored unless msg.is_a?(KeyMsg)
       case msg.key.to_s
-      when "up"    then move(-1)
-      when "down"  then move(1)
-      when "home"  then first
-      when "end"   then last
-      when "space" then limit > 0 ? toggle : Result::Ignored
-      else              Result::Ignored
+      when "up"           then move(-1)
+      when "down"         then move(1)
+      when "home"         then first
+      when "end"          then last
+      when "pgup"         then page > 0 ? move(-page) : Result::Ignored
+      when "pgdown"       then page > 0 ? move(page) : Result::Ignored
+      when "space"        then limit > 0 ? toggle : Result::Ignored
+      when "shift+up"     then extend_by(-1)
+      when "shift+down"   then extend_by(1)
+      when "shift+home"   then extend_by(-@size)
+      when "shift+end"    then extend_by(@size)
+      when "shift+pgup"   then page > 0 ? extend_by(-page) : Result::Ignored
+      when "shift+pgdown" then page > 0 ? extend_by(page) : Result::Ignored
+      else                     Result::Ignored
       end
     end
 
@@ -69,6 +85,16 @@ module TUIUtil
     # Moves the cursor to *index*, or to the nearest item that can have it.
     def move_to(index : Int32) : Result
       place(nearest(index.clamp(0, Math.max(@size - 1, 0)), 1))
+    end
+
+    # Moves the cursor to *index*, or to the nearest item that can have it, and marks the items from where it was, as
+    # for a click with shift.
+    #
+    # Further calls change that range: items that are no longer in it get back the mark they had. Any other move or
+    # mark ends it. A range beyond the limit is marked from its start, and with a limit below 2 nothing happens.
+    # Returns `Moved` when the cursor moved, whether or not marks changed.
+    def extend_to(index : Int32) : Result
+      mark_through(nearest(index.clamp(0, Math.max(@size - 1, 0)), 1))
     end
 
     # Moves the cursor to the first item.
@@ -86,6 +112,7 @@ module TUIUtil
     # At the limit nothing more is marked, except that with a limit of 1 the mark moves.
     def toggle(index : Int32? = @cursor) : Result
       return Result::Stayed if index.nil? || !enabled?(index)
+      @anchor = nil
       return Result::Toggled if @marked.delete(index)
       @marked.clear if limit == 1
       return Result::Stayed if @marked.size >= limit
@@ -95,6 +122,7 @@ module TUIUtil
 
     # Marks items from the first on, as many as the limit allows.
     def mark_all : Nil
+      @anchor = nil
       @size.times do |index|
         break if @marked.size >= limit
         @marked << index if enabled?(index)
@@ -103,6 +131,7 @@ module TUIUtil
 
     # Unmarks every item.
     def clear : Nil
+      @anchor = nil
       @marked.clear
     end
 
@@ -126,6 +155,7 @@ module TUIUtil
     # Changes the length of the list; marks beyond it go, and the cursor stays or moves to the nearest item.
     def size=(size : Int32) : Int32
       @size = Math.max(size, 0)
+      @anchor = nil
       @marked.reject! { |index| index >= @size }
       refresh
       @size
@@ -136,7 +166,36 @@ module TUIUtil
       @cursor = nearest((@cursor || 0).clamp(0, Math.max(@size - 1, 0)), 1)
     end
 
+    private def extend_by(count : Int32) : Result
+      return Result::Ignored if limit < 2
+      cursor = @cursor || return Result::Stayed
+      mark_through(nearest((cursor.to_i64 + count).clamp(0, @size - 1).to_i, count.sign))
+    end
+
+    # Marks the items between the anchor and *index* and puts the cursor there.
+    private def mark_through(index : Int32?) : Result
+      return Result::Stayed if limit < 2 || index.nil?
+      anchor = @anchor
+      unless anchor
+        @anchor = anchor = @cursor || index
+        @kept = @marked.dup
+      end
+      marked = @kept.dup
+      step = index < anchor ? -1 : 1
+      anchor.step(to: index, by: step) do |item|
+        break if marked.size >= limit
+        marked << item if enabled?(item)
+      end
+      changed = marked != @marked
+      @marked = marked
+      moved = index != @cursor
+      @cursor = index
+      return Result::Moved if moved
+      changed ? Result::Toggled : Result::Stayed
+    end
+
     private def place(index : Int32?) : Result
+      @anchor = nil
       return Result::Stayed if index == @cursor
       @cursor = index
       Result::Moved
