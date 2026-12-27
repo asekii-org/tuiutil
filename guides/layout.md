@@ -28,7 +28,7 @@ between parts, 1 unless given.
 ## Resizing
 
 `Layout.resize` returns the sizes after one part is given a new length, or
-`nil` when that is not possible. `Divider` supplies the length from a drag.
+`nil` when nothing changes. `Divider` supplies the length from a drag.
 
 ```crystal
 # index is the part before the grabbed divider, room the total length
