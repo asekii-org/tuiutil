@@ -350,7 +350,7 @@ module TUIUtil
           spawn { others.each { |other| send(other) } } unless others.empty?
           msg = exec(msg, renderer) || next
         when ResizeMsg
-          renderer.forget_position
+          renderer.invalidate
           @pointer = nil
         when MouseMsg
           msg = locator.locate(msg) { expect_answer(locator.question) } || next

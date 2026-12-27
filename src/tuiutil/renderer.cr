@@ -1,5 +1,5 @@
 module TUIUtil
-  # Draws frames inline below the cursor, repainting the previous frame in place.
+  # Draws frames inline below the cursor, repainting the lines that changed in place.
   class Renderer
     HIDE_CURSOR = "\e[?25l"
     SHOW_CURSOR = "\e[?25h"
@@ -22,6 +22,10 @@ module TUIUtil
     @last_frame : String? = nil
     # The width the previous frame was drawn at, 0 when unknown.
     @cols = 0
+    # The height of the screen the previous frame was drawn on, 0 when unknown.
+    @rows = 0
+    # Whether no line of the last frame leaves a style, link or cursor move to the lines after it.
+    @closed = false
     # Lines the last frame lost at the top because the screen was too short.
     @dropped = 0
     # The screen row of the frame's first line, nil when unknown.
@@ -56,10 +60,11 @@ module TUIUtil
       @io.flush
     end
 
-    # Draws *view*, replacing the previous frame.
+    # Draws *view*, replacing the previous frame. Lines that stay the same are not written again.
     def render(view : String) : Nil
       cols, rows = Term.size(@io) || {0, 0}
-      return if view == @last_frame && cols == @cols
+      return if view == @last_frame && cols == @cols && rows == @rows
+      known = !@last_frame.nil?
       @last_frame = view
       lines = @profile.convert(view).split('\n')
       lines = lines.map { |l| Ansi.truncate(l, cols) } if cols > 0
@@ -71,21 +76,27 @@ module TUIUtil
         dropped = lines.size - rows unless @alt_screen
         lines = lines[dropped, rows]
       end
-      frame = String.build do |buf|
-        rewind(buf, cols)
-        lines.each_with_index do |line, i|
-          buf << "\r\n" if i > 0
-          buf << CLEAR_LINE << line
-        end
-        buf << CLEAR_BELOW if lines.size < Renderer.rows(@lines, @cols, cols)
-      end
+      closed = lines.all? { |l| Renderer.closed?(l) }
+      # A line that leaves a style open colours the ones below it, so those cannot be skipped.
+      same_place = known && cols > 0 && cols == @cols && rows == @rows && dropped == @dropped &&
+                   lines.size == @lines.size
+      frame = same_place && closed && @closed ? changes(lines) : repaint(lines, cols, closed)
       # A frame of another height may have scrolled the screen.
       forget_position if lines.size != @lines.size || cols != @cols
       @dropped = dropped
       @lines = lines
+      @closed = closed
       @cols = cols
+      @rows = rows
+      return if frame.empty?
       @io << frame
       @io.flush
+    end
+
+    # Makes the next `#render` draw every line, as after something else wrote to the screen.
+    def invalidate : Nil
+      @last_frame = nil
+      forget_position
     end
 
     # Draws the last frame *view*, restores the cursor and leaves the cursor below the output.
@@ -95,7 +106,6 @@ module TUIUtil
       if @alt_screen
         @io << MAIN_SCREEN
       else
-        @last_frame = nil
         if view.empty?
           clear = String.build do |io|
             rewind(io, Term.size(@io).try(&.[0]) || 0)
@@ -110,7 +120,7 @@ module TUIUtil
       @io << PASTE_OFF << SHOW_CURSOR
       @io.flush
       @lines.clear
-      forget_position
+      invalidate
     end
 
     # Returns the line of the last view shown at screen row *y*, or nil while the frame's position is unknown. Rows
@@ -145,6 +155,45 @@ module TUIUtil
       @asked = nil
     end
 
+    # Returns the output that draws all of *lines* over the previous frame. Unless they are *closed*, it ends any
+    # style and link they leave open, which would otherwise colour the next frame.
+    private def repaint(lines : Array(String), cols : Int32, closed : Bool) : String
+      String.build do |io|
+        rewind(io, cols)
+        lines.each_with_index do |line, i|
+          io << "\r\n" if i > 0
+          io << CLEAR_LINE << line
+        end
+        io << "\e[m\e]8;;\e\\" unless closed
+        io << CLEAR_BELOW if lines.size < Renderer.rows(@lines, @cols, cols)
+      end
+    end
+
+    # Returns the output that draws only the lines that differ from the previous frame, which has as many lines.
+    # The cursor starts and ends on the last line.
+    private def changes(lines : Array(String)) : String
+      last = lines.size - 1
+      String.build do |io|
+        at = last
+        lines.each_with_index do |line, i|
+          next if line == @lines[i]
+          move(io, at, i)
+          io << '\r' << CLEAR_LINE << line
+          at = i
+        end
+        move(io, at, last)
+      end
+    end
+
+    # Moves the cursor from line *from* to line *to*.
+    private def move(io : IO, from : Int32, to : Int32) : Nil
+      if to < from
+        io << "\e[" << from - to << 'A'
+      elsif to > from
+        io << "\e[" << to - from << 'B'
+      end
+    end
+
     # Moves the cursor to the start of the previous frame, now that the terminal is *cols* wide.
     private def rewind(io : IO, cols : Int32) : Nil
       io << '\r'
@@ -157,6 +206,30 @@ module TUIUtil
     def self.rows(lines : Array(String), was : Int32, now : Int32) : Int32
       return lines.size unless 0 < now < was
       lines.sum { |line| Math.max(1, (Ansi.width(line) + now - 1) // now) }
+    end
+
+    # Returns whether *line* ends in no style and no link, and holds nothing that acts beyond the line.
+    # :nodoc:
+    def self.closed?(line : String) : Bool
+      plain = true
+      linked = false
+      Ansi.each_token(line) do |kind, offset, size, _|
+        case kind
+        in .text?
+        in .control?
+          return false
+        in .escape?
+          sequence = line.byte_slice(offset, size)
+          if sequence.starts_with?("\e[") && sequence.ends_with?('m')
+            plain = sequence.in?("\e[m", "\e[0m")
+          elsif sequence.starts_with?("\e]8;")
+            linked = !sequence.lchop("\e]8;").partition(';')[2].rstrip("\a\e\\").empty?
+          else
+            return false
+          end
+        end
+      end
+      plain && !linked
     end
 
     # Returns *line* without the spaces at its end that are drawn in no style; clearing the line already blanks
