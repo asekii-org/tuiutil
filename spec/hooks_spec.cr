@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "xpty"
 
 private class Note < TUIUtil::Msg
   getter text : String
@@ -129,5 +130,47 @@ describe "TUIUtil::Program hooks" do
       end
     end
     log.last.should eq "stop"
+  end
+end
+
+# Runs a program on a 40x10 terminal until it is interrupted and returns what it wrote.
+private def written(cmd : TUIUtil::Cmd?, & : TUIUtil::Program ->) : String
+  pty = Xpty::UnixPty.new(40, 10)
+  program = TUIUtil::Program.new(Logger.new([] of String) { cmd }, output: pty.slave, input: false, timeout: 5.seconds)
+  yield program
+  expect_raises(TUIUtil::Aborted) { program.run }
+  # A device status request nobody answers marks the end of the output.
+  pty.slave << "\e[5n"
+  pty.slave.flush
+  text = IO::Memory.new
+  buffer = Bytes.new(4096)
+  until text.to_s.ends_with?("\e[5n")
+    count = pty.master.read(buffer)
+    break if count == 0
+    text.write(buffer[0, count])
+  end
+  text.to_s
+ensure
+  pty.try(&.close)
+end
+
+describe "TUIUtil::Program drawing" do
+  it "draws an unchanged view once at the start" do
+    written(TUIUtil::INTERRUPT) { }.scan("view").size.should eq 1
+  end
+
+  it "draws an unchanged view again after a resize to the same size" do
+    sizes = 0
+    text = written(nil) do |program|
+      program.on_resize do
+        sizes += 1
+        if sizes == 1
+          Process.signal(Signal::WINCH, Process.pid)
+        else
+          spawn { program.send(TUIUtil::InterruptMsg.new) }
+        end
+      end
+    end
+    text.scan("view").size.should eq 2
   end
 end

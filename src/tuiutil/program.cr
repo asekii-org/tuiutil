@@ -218,6 +218,8 @@ module TUIUtil
 
     @channel = Channel(Msg).new(64)
     @done = false
+    # Whether the terminal reported a resize that the loop has not handled yet.
+    @resized = false
     @tty : IO::FileDescriptor? = nil
     @parser = InputParser.new
     @pointer : {Int32, Int32}? = nil
@@ -325,7 +327,10 @@ module TUIUtil
         tty.try(&.raw!)
         renderer.start
         report_mouse(true)
-        Signal::WINCH.trap { send_size(@tty) }
+        Signal::WINCH.trap do
+          @resized = true
+          send_size(@tty)
+        end
         Signal::INT.trap { @channel.send(InterruptMsg.new) }
         Signal::TERM.trap { @channel.send(InterruptMsg.new) }
         Signal::HUP.trap { @channel.send(InterruptMsg.new) }
@@ -429,7 +434,9 @@ module TUIUtil
           spawn { others.each { |other| send(other) } } unless others.empty?
           msg = exec(msg, renderer) || next
         when ResizeMsg
-          renderer.invalidate
+          # The terminal may have reflowed the frame, even when it is back at the same size.
+          renderer.invalidate if @resized
+          @resized = false
           @pointer = nil
           width, height = msg.width, msg.height
           @on_resize.each(&.call(width, height))
