@@ -29,7 +29,7 @@ module TUIUtil
     end
 
     # Returns the part under the pointer of *msg*, or nil.
-    def at(msg : MouseMsg) : T?
+    def at(msg : PointerMsg) : T?
       at(msg.x, msg.y)
     end
 

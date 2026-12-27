@@ -23,9 +23,18 @@ module TUIUtil
     end
   end
 
+  # An event at a cell counted from 0: `MouseMsg`, `DragMsg` or `DragGestureMsg`.
+  abstract class PointerMsg < Msg
+    abstract def x : Int32
+    abstract def y : Int32
+
+    # Returns the same event at another cell.
+    abstract def at(x : Int32, y : Int32) : PointerMsg
+  end
+
   # A mouse button press or release, a wheel turn, or a move, at a cell counted from 0; sent when the program
   # tracks the mouse.
-  class MouseMsg < Msg
+  class MouseMsg < PointerMsg
     enum Button
       None
       Left
@@ -313,13 +322,18 @@ module TUIUtil
     # *focus* sends a `FocusMsg` when the terminal gains or loses focus. *max_height* limits the rows of an inline
     # frame; the model's `ResizeMsg` then has at most that height.
     #
+    # *drops* takes drags from other windows as `DragMsg` and *drag_out* reports the start of a drag as
+    # `DragGestureMsg`; neither needs *mouse*. See `DragDrop`.
+    #
     # *key_map* renames keys before the model gets them. A *host* runs the model in place of the terminal.
     def initialize(@model : Model, *, @timeout : Time::Span = Time::Span.zero, @output : IO::FileDescriptor = STDERR,
                    @alt_screen : Bool = false, @input : Bool = true, @mouse : Bool = false, @drag : Bool = false,
                    @hover : Bool = false, @self_ending : Bool = false, focus : Bool = false,
+                   drops : Bool = false, drag_out : Bool = false,
                    @max_height : Int32? = nil, key_map : KeyMap? = nil, @host : Host? = nil)
       @session = Session.new(@output, alt_screen: @alt_screen, input: @input, mouse: @mouse, drag: @drag,
-        hover: @hover, focus: focus, max_height: @max_height)
+        hover: @hover, focus: focus,
+        drops: drops, drag_out: drag_out, max_height: @max_height)
       @model = key_map.wrap(@model) if key_map
     end
 
@@ -474,6 +488,7 @@ module TUIUtil
     private def loop_messages(renderer : Renderer, locator : MouseLocator) : Symbol
       loop do
         msg = @channel.receive
+        msg = drag_drop(msg) || next
         case msg
         when QuitMsg      then return :quit
         when InterruptMsg then return :interrupt
@@ -502,7 +517,7 @@ module TUIUtil
           next
         when ResizeMsg
           resize(msg, renderer)
-        when MouseMsg
+        when PointerMsg
           msg = locator.locate(msg) { expect_answer(locator.question) } || next
         when CursorMsg
           locator.answer(msg.row).each do |held|
@@ -531,6 +546,15 @@ module TUIUtil
       width, height = msg.width, msg.height
       @on_resize.each(&.call(width, height))
       msg
+    end
+
+    # Handles what concerns only the drag protocol and returns what the model should hear.
+    private def drag_drop(msg : Msg) : Msg?
+      case msg
+      when DragDrop::Report  then @session.drag_drop.receive(msg.body)
+      when DragDrop::Request then msg.perform(@session.drag_drop) if @session.tty
+      else                        msg
+      end
     end
 
     private def ask_clipboard : Nil
@@ -632,6 +656,7 @@ module TUIUtil
       # newline; give those back their carriage return so enter typed ahead still submits.
       cooked = @session.cooked
       parser = @parser = InputParser.new
+      parser.expect_drag_drop = @session.drag_drop.enabled?
       spawn do
         Program.read_input(tty, parser, cooked) do |msgs|
           msgs.each { |m| @channel.send(m) unless @done }
