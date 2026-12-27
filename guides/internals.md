@@ -35,6 +35,11 @@ For people and agents who change tuiutil itself.
 - A message that asks something of the program includes `HostRequest`, which keeps
   it from the model in `Test`. A new one needs a branch in `Program` as well.
 
+- `update` leaves the frame stale and `next_message` draws it once no message waits
+  or `FRAME_WAIT` is over. What prints or hands over the terminal calls
+  `catch_up` first, so that it finds the frame the model meant.
+- Mouse positions refer to the frame on screen, which can be older than the model.
+
 ## Queries
 
 - Every question ends with a request for the device attributes, which all

@@ -9,6 +9,11 @@ tags: [program, model, commands, hooks, session]
 A program runs a model. The model takes messages in `update` and returns the
 text to show from `view`. The renderer redraws only the lines that changed.
 
+Messages that arrive together, such as moves of the mouse, all go to `update`
+before `view` is called once. So `update` must not rely on a `view` in between.
+While messages keep coming, a frame waits about 16 milliseconds at most, plus the
+time one `update` takes.
+
 ```crystal
 require "tuiutil"
 
@@ -122,7 +127,7 @@ end
 | `on_stop`       | when it stops                                                   |
 | `on_resize`     | with the new width and height                                   |
 | `before_update` | with each message; returns it, another one, or `nil` to drop it |
-| `after_render`  | after each drawing                                              |
+| `after_render`  | after each drawing, which can show several messages             |
 | `on_error`      | with an error, after the terminal is restored                   |
 
 ```crystal
