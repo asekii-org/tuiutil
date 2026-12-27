@@ -26,6 +26,7 @@ private class Logger < TUIUtil::Model
     when Note
       @log << msg.text
       raise "update failed" if msg.text == "raise"
+      sleep 2.milliseconds if msg.text == "slow"
       return TUIUtil::QUIT if msg.text == "quit"
     end
     nil
@@ -33,6 +34,20 @@ private class Logger < TUIUtil::Model
 
   def view : String
     "view"
+  end
+end
+
+# Shows the last note.
+private class Changing < TUIUtil::Model
+  @text = "first"
+
+  def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+    @text = msg.text if msg.is_a?(Note)
+    nil
+  end
+
+  def view : String
+    @text
   end
 end
 
@@ -96,9 +111,44 @@ describe "TUIUtil::Program hooks" do
   it "calls the render hook for the first frame and after updates" do
     log = [] of String
     frames = 0
-    run(log, note("quit")) { |program| program.after_render { frames += 1 } }
+    run(log, nil) do |program|
+      program.after_render do
+        frames += 1
+        program.send(Note.new("quit")) if log.includes?("resize")
+      end
+    end
     # The first frame and the one for the size; quitting draws no further one.
     frames.should eq 2
+  end
+
+  it "draws messages that wait together once" do
+    log = [] of String
+    seen = [] of Int32
+    run(log, nil) do |program|
+      program.on_start { 40.times { program.send(Note.new("fast")) } }
+      program.after_render do
+        seen << log.count("fast")
+        program.send(Note.new("quit")) if seen.last == 40
+      end
+    end
+    seen.first.should eq 0
+    seen.last.should eq 40
+    # Two, or a few on a machine that stalls.
+    seen.size.should be < 6
+  end
+
+  it "keeps drawing while messages keep coming" do
+    log = [] of String
+    seen = [] of Int32
+    run(log, nil) do |program|
+      program.on_start do
+        50.times { program.send(Note.new("slow")) }
+        program.send(Note.new("quit"))
+      end
+      program.after_render { seen << log.count("slow") }
+    end
+    log.count("slow").should eq 50
+    seen.count { |count| 0 < count < 50 }.should be >= 2
   end
 
   it "reports an error of the model after the terminal is restored, then raises it" do
@@ -134,9 +184,10 @@ describe "TUIUtil::Program hooks" do
 end
 
 # Runs a program on a 40x10 terminal until it is interrupted and returns what it wrote.
-private def written(cmd : TUIUtil::Cmd?, & : TUIUtil::Program ->) : String
+private def written(cmd : TUIUtil::Cmd?, model : TUIUtil::Model = Logger.new([] of String) { cmd },
+                    & : TUIUtil::Program ->) : String
   pty = Xpty::UnixPty.new(40, 10)
-  program = TUIUtil::Program.new(Logger.new([] of String) { cmd }, output: pty.slave, input: false, timeout: 5.seconds)
+  program = TUIUtil::Program.new(model, output: pty.slave, input: false, timeout: 5.seconds)
   yield program
   expect_raises(TUIUtil::Aborted) { program.run }
   # A device status request nobody answers marks the end of the output.
@@ -155,6 +206,18 @@ ensure
 end
 
 describe "TUIUtil::Program drawing" do
+  it "draws what changed before it prints above" do
+    text = written(nil, Changing.new) do |program|
+      # All three wait when the loop begins.
+      program.on_start do
+        program.send(Note.new("changed"))
+        program.send(TUIUtil::PrintMsg.new("printed"))
+        program.send(TUIUtil::InterruptMsg.new)
+      end
+    end
+    text.index!("changed").should be < text.index!("printed")
+  end
+
   it "draws an unchanged view once at the start" do
     written(TUIUtil::INTERRUPT) { }.scan("view").size.should eq 1
   end
