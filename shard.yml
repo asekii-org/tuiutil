@@ -1,0 +1,21 @@
+name: tuiutil
+version: 0.1.0
+
+description: |
+  Headless building blocks for terminal user interfaces: program loop,
+  input parser, renderer, hooks and behaviours.
+
+authors:
+  - shpeckman
+
+dependencies:
+  unicodeutil:
+    github: asekii-org/unicodeutil
+    version: ~> 0.2.0
+  vtutil:
+    github: asekii-org/vtutil
+    version: ~> 0.1.1
+
+crystal: ">= 1.23.0"
+
+license: MIT
