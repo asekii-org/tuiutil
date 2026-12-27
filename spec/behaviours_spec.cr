@@ -282,6 +282,34 @@ describe TUIUtil::Scroll do
     scroll.show(1)
     scroll.offset.should eq 1
   end
+
+  it "sizes and places the thumb of a scrollbar" do
+    scroll = TUIUtil::Scroll.new(100, 20)
+    scroll.thumb(10).should eq({0, 2})
+    scroll.to(1)
+    scroll.thumb(10).should eq({1, 2})
+    scroll.to(79)
+    scroll.thumb(10).should eq({7, 2})
+    scroll.to(80)
+    scroll.thumb(10).should eq({8, 2})
+    TUIUtil::Scroll.new(5, 20).thumb(10).should eq({0, 10})
+    TUIUtil::Scroll.new(100, 99).thumb(10).should eq({0, 9})
+    TUIUtil::Scroll.new(100, 20).thumb(0).should eq({0, 0})
+  end
+
+  it "puts the thumb where it is dragged" do
+    {100, 1000, 21}.each do |size|
+      scroll = TUIUtil::Scroll.new(size, 20)
+      _, length = scroll.thumb(20)
+      (0..20 - length).each do |start|
+        scroll.to(scroll.offset_at(start, 20))
+        scroll.thumb(20).should eq({start, length})
+      end
+      scroll.offset_at(-5, 20).should eq 0
+      scroll.offset_at(99, 20).should eq scroll.limit
+    end
+    TUIUtil::Scroll.new(5, 20).offset_at(3, 20).should eq 0
+  end
 end
 
 describe TUIUtil::Typeahead do

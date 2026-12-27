@@ -1,3 +1,5 @@
+require "./timer"
+
 module TUIUtil
   # Tracks whether a text cursor shows, for a cursor drawn by the caller.
   #
@@ -24,15 +26,7 @@ module TUIUtil
     end
 
     # Switches the cursor of one `Blink`.
-    class TickMsg < Msg
-      # :nodoc:
-      getter owner : UInt64
-      # :nodoc:
-      getter tag : Int32
-
-      # :nodoc:
-      def initialize(@owner : UInt64, @tag : Int32)
-      end
+    class TickMsg < Timer::TickMsg
     end
 
     getter mode : Mode
@@ -40,7 +34,7 @@ module TUIUtil
     getter? visible = false
     property speed : Time::Span
 
-    @tag = 0
+    @timer = Timer.new
 
     def initialize(@mode : Mode = Mode::Blink, *, @speed : Time::Span = 530.milliseconds)
     end
@@ -56,14 +50,14 @@ module TUIUtil
     def blur : Nil
       @focused = false
       @visible = false
-      @tag += 1
+      @timer.stop
     end
 
     # Changes the mode. Blinking starts with the next `#focus` or `#reset`.
     def mode=(mode : Mode) : Mode
       @mode = mode
       @visible = @focused && !mode.hide?
-      @tag += 1
+      @timer.stop
       mode
     end
 
@@ -76,17 +70,13 @@ module TUIUtil
 
     # Handles a `TickMsg` of its own and ignores every other message.
     def update(msg : Msg) : Cmd?
-      return unless msg.is_a?(TickMsg) && msg.owner == object_id && msg.tag == @tag
-      return unless @focused && @mode.blink?
+      return unless @timer.handle(msg).fired?
       @visible = !@visible
       tick
     end
 
     private def tick : Cmd?
-      return unless @mode.blink?
-      @tag += 1
-      owner, tag = object_id, @tag
-      TUIUtil.tick(@speed) { TickMsg.new(owner, tag).as(Msg?) }
+      @timer.start(@speed, TickMsg) if @mode.blink?
     end
   end
 end

@@ -203,6 +203,36 @@ module TUIUtil::Ansi
     truncate_left(truncate(s, right), left)
   end
 
+  # Returns the column at which the byte *offset* of the line *s* shows. A byte within a character counts as its first.
+  def self.width_at(s : String, offset : Int32) : Int32
+    column = 0
+    each_token(s) do |kind, start, size, width|
+      return column if start + size > offset
+      column += width if kind.text?
+    end
+    column
+  end
+
+  # Returns the offset of the first byte of the character that covers *column* of the line *s*, or the size of *s*
+  # past its end.
+  def self.byte_at(s : String, column : Int32) : Int32
+    column = Math.max(column, 0)
+    at = 0
+    each_token(s) do |kind, start, _, width|
+      next unless kind.text?
+      at += width
+      return start if at > column
+    end
+    s.bytesize
+  end
+
+  # Returns *text* as a link to *url*, for terminals that show links. Each line of *text* is a link of its own.
+  def self.link(text : String, url : String) : String
+    url = url.delete(&.control?)
+    return text if url.empty?
+    text.split('\n').join('\n') { |line| "\e]8;;#{url}\e\\#{line}\e]8;;\e\\" }
+  end
+
   # Returns *s* broken into lines of at most *limit* cells, cutting anywhere.
   def self.hardwrap(s : String, limit : Int32, preserve_space : Bool = true) : String
     return s if limit < 1

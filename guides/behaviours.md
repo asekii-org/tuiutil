@@ -22,6 +22,7 @@ reads the terminal: pass it messages, look at the result, and draw its state.
 | `Scroll`        | keeps the offsets of a window over longer or wider content   |
 | `EdgeScroll`    | keeps scrolling while a drag is held past an edge            |
 | `Blink`         | tells whether a text cursor shows                            |
+| `Timer`         | waits for a span, can be restarted and stopped               |
 | `Typeahead`     | filters a list or jumps in it by typed characters            |
 | `Keys`          | binds keys to actions, see [Input](input.md#binding-keys)    |
 | `History`       | keeps states for undo and redo                               |
@@ -37,8 +38,8 @@ behaviour. `Keys#handle` returns the action instead.
 | `Drag`, `Divider`, `TextSelection`, `EdgeScroll` | `mouse: true`, `drag: true`  |
 | `Hover`                                          | `mouse: true`, `hover: true` |
 
-`EdgeScroll` and `Blink` run on ticks: return their commands from your model
-and pass every message to their `update`.
+`EdgeScroll`, `Blink` and `Timer` run on ticks: return their commands from your
+model and pass every message to their `update`, or `handle` for `Timer`.
 
 ## Mouse targets
 
@@ -80,6 +81,14 @@ number. A block given to `new` tells which items are enabled.
 
 `Scroll` follows the wheel, page up and page down. `Scroll#show` brings an
 index into view, and `Scroll#range` holds the lines to draw.
+
+`Scroll#thumb` gives the place of the thumb in a scrollbar, and
+`Scroll#offset_at` the offset for a thumb dragged somewhere else:
+
+```crystal
+start, length = scroll.thumb(track)
+scroll.to(scroll.offset_at(msg.y - grabbed, track))
+```
 
 `Typeahead#filter` returns the indexes of matching labels, and `Typeahead#jump`
 the next match. Both ignore case.
@@ -128,6 +137,16 @@ after a triple click. Shift extends the selection.
 
 Call `EdgeScroll#drag` on every motion and `EdgeScroll#stop` on release. Give it
 a *margin* of at least 1 when the view touches the edge of the screen.
+
+## Timers
+
+`Timer` drops earlier starts, so it can wait until typing pauses, hide a message
+or step a spinner.
+
+```crystal
+return @timer.start(300.milliseconds) if msg.is_a?(TUIUtil::KeyMsg)
+search if @timer.handle(msg).fired?
+```
 
 ## Undo
 

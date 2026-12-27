@@ -45,8 +45,16 @@ returns a message for `update`, or `nil`.
 | `TUIUtil.tick(span) { msg }` | sends a message after a while              |
 | `TUIUtil.print_above(text)`  | prints lasting text above the view         |
 | `TUIUtil.alt_screen(on)`     | enters or leaves the alternate screen      |
+| `TUIUtil.window_title(text)` | sets the window title, `nil` restores it   |
+| `TUIUtil.progress(percent)`  | shows progress in the tab or taskbar       |
+| `TUIUtil.notify(text)`       | shows a desktop notification               |
 
 `Program#send` hands a message to a running program from another fiber.
+
+Title and progress go away when the program ends or hands over the terminal.
+`progress` also takes a state, `:normal`, `:error`, `:busy` or `:paused`, and
+`nil` to remove it. `notify` takes a title as second argument. Terminals without
+support ignore progress and notifications.
 
 ## Inline and full screen
 
@@ -105,6 +113,8 @@ A program run by a `Host` does not call them.
 A model that runs other models:
 
 - passes their `AskClipboardMsg` and `DragDrop::Request` on to the program,
+- decides whether to pass on `Status::Request`, which changes the title,
+  progress or notifications of the whole terminal,
 - moves their `text_cursor` with `TextCursor#offset`,
 - decides about `PrintMsg`, `ScreenMsg` and `SuspendMsg`, which act on the
   whole terminal.

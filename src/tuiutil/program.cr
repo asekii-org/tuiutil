@@ -297,6 +297,7 @@ module TUIUtil
     # Whether the terminal reported a resize that the loop has not handled yet.
     @resized = false
     @session : Session
+    @status : Status
     @parser = InputParser.new
     @pointer : {Int32, Int32}? = nil
     @shape = VTUtil::PointerShape::Default
@@ -334,6 +335,7 @@ module TUIUtil
       @session = Session.new(@output, alt_screen: @alt_screen, input: @input, mouse: @mouse, drag: @drag,
         hover: @hover, focus: focus,
         drops: drops, drag_out: drag_out, max_height: @max_height)
+      @status = Status.new(@output, Term.tty?(@output))
       @model = key_map.wrap(@model) if key_map
     end
 
@@ -435,6 +437,7 @@ module TUIUtil
         Signal::HUP.reset
         Signal::TSTP.reset
         shape_pointer(VTUtil::PointerShape::Default)
+        @status.stop
         @session.stop(reason == :quit ? @model.view : "")
         @on_stop.each(&.call)
       end
@@ -512,6 +515,9 @@ module TUIUtil
         when PrintMsg
           renderer.print_above(msg.text)
           next
+        when Status::Request
+          msg.perform(@status)
+          next
         when AskClipboardMsg
           ask_clipboard
           next
@@ -580,11 +586,13 @@ module TUIUtil
 
     private def release : Nil
       shape_pointer(VTUtil::PointerShape::Default)
+      @status.hide
       @session.stop
     end
 
     private def take : Nil
       @session.start
+      @status.show
       spawn_reader
     end
 

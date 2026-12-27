@@ -103,4 +103,6 @@ Positions are `Pos::TOP`, `Pos::BOTTOM`, `Pos::CENTER`, `Pos::LEFT` and
 
 `Ansi.width` counts cells and ignores escape sequences. `Ansi.truncate`,
 `Ansi.wrap` and `Ansi.cut` shorten text and keep its colors, and `Ansi.strip`
-removes them. These need only `tuiutil`.
+removes them. `Ansi.width_at` returns the column of a byte and `Ansi.byte_at` the
+byte at a column, such as the one under the pointer. `Ansi.link(text, url)` makes
+a link. These need only `tuiutil`.

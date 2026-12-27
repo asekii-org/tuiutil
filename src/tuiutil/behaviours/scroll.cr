@@ -129,6 +129,40 @@ module TUIUtil
       Math.max(@columns - @width, 0)
     end
 
+    # Returns the first cell and the length of the thumb in a scrollbar of *track* cells.
+    #
+    # The thumb touches an end of the track only when the content is scrolled to that end, and fills the track only
+    # when all of the content shows.
+    def thumb(track : Int32) : {Int32, Int32}
+      length = thumb_length(track)
+      free = track - length
+      return {0, length} if free <= 0
+      start = nearest(@offset, free, limit)
+      start = start.clamp(1, free - 1) if free > 1 && !at_top? && !at_bottom?
+      {start, length}
+    end
+
+    # Returns the offset that puts the first cell of the thumb at *start* in a scrollbar of *track* cells.
+    #
+    # ```
+    # # grabbed is the cell of the thumb that was pressed
+    # scroll.to(scroll.offset_at(msg.y - grabbed, track))
+    # ```
+    def offset_at(start : Int32, track : Int32) : Int32
+      free = track - thumb_length(track)
+      free <= 0 ? 0 : nearest(start.clamp(0, free), limit, free)
+    end
+
+    private def thumb_length(track : Int32) : Int32
+      return Math.max(track, 0) if limit == 0 || track <= 1
+      nearest(track, @height, @size).clamp(1, track - 1)
+    end
+
+    # Returns *value* * *by* / *over*, rounded.
+    private def nearest(value : Int32, by : Int32, over : Int32) : Int32
+      ((value.to_i64 * by + over // 2) // over).to_i
+    end
+
     private def wheel(msg : MouseMsg) : Result
       columns, lines = msg.wheel_steps
       if columns != 0
