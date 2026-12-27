@@ -14,6 +14,16 @@ require "./tuiutil/renderer"
 require "./tuiutil/mouse_locator"
 require "./tuiutil/click_counter"
 require "./tuiutil/click_tracker"
+require "./tuiutil/behaviours/drag"
+require "./tuiutil/behaviours/focus"
+require "./tuiutil/behaviours/history"
+require "./tuiutil/behaviours/hover"
+require "./tuiutil/behaviours/keys"
+require "./tuiutil/behaviours/press"
+require "./tuiutil/behaviours/regions"
+require "./tuiutil/behaviours/scroll"
+require "./tuiutil/behaviours/selection"
+require "./tuiutil/behaviours/typeahead"
 
 # Headless building blocks for terminal user interfaces.
 module TUIUtil
