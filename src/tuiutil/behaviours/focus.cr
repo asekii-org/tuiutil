@@ -64,6 +64,20 @@ module TUIUtil
       step(@index || 0, -1)
     end
 
+    # Focuses the nearest item on *side* of the current one. The block returns the rectangle of an item, or nil when it
+    # is not on screen.
+    #
+    # ```
+    # focus.move(:left) { |item| regions.rect(item) }
+    # ```
+    def move(side : Rect::Side, & : T -> Rect?) : Result
+      index = @index || return Result::Stayed
+      rects = @items.map { |item| (yield item) || Rect.new(0, 0, 0, 0) }
+      return Result::Stayed if rects[index].empty?
+      @index = Layout.neighbour(rects, index, side) || return Result::Stayed
+      Result::Moved
+    end
+
     # Focuses *item* and returns whether it is one of the items.
     def focus(item : T) : Bool
       index = @items.index(item) || return false

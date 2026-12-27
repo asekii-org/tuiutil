@@ -43,7 +43,8 @@ and pass every message to their `update`.
 ## Mouse targets
 
 Mark the parts of the view in `Regions` while drawing, then ask for the one
-under the pointer. Later regions cover earlier ones.
+under the pointer. Later regions cover earlier ones. `add` also takes a `Rect`,
+as [`Layout.split`](layout.md) returns, and `rect` gives it back.
 
 ```crystal
 def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
@@ -89,6 +90,12 @@ the next match. Both ignore case.
 focus = TUIUtil::Focus(Symbol).new([:name, :mail, :send])
 focus.handle(msg) # tab and shift+tab
 focus.current?(:mail)
+```
+
+`move` goes to the nearest item on a side, given the place of each:
+
+```crystal
+focus.move(:left) { |item| @regions.rect(item) }
 ```
 
 `trap` keeps the focus among the items of a dialog until `release`.

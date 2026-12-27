@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.4.0] - 2026-12-27
+
+### Added
+
+- layout: add splits, grids, flow and popup placement
+
 ## [0.3.0] - 2026-12-27
 
 ### Added
