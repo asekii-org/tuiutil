@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.1] - 2026-12-27
+
+### Fixed
+
+- build the API reference with the styles in it
+
 ## [0.5.0] - 2026-12-27
 
 ### Added
