@@ -106,6 +106,15 @@ module TUIUtil
   class TimeoutMsg < Msg
   end
 
+  # Carries the exception of a failed command to the loop.
+  # :nodoc:
+  class FailureMsg < Msg
+    getter error : Exception
+
+    def initialize(@error : Exception)
+    end
+  end
+
   # A deferred computation the program runs in its own fiber; its message, if any, goes to `Model#update`.
   alias Cmd = Proc(Msg?)
 
@@ -191,6 +200,16 @@ module TUIUtil
   # `#run` raises `TUIUtil::Aborted` on `INTERRUPT` or SIGINT and `TUIUtil::TimedOut` when *timeout* elapses.
   # Without a terminal to read keys from it raises `TUIUtil::Error`, unless *timeout* is set, *input* is false or
   # *self_ending* tells that the model can quit without a key.
+  #
+  # Hooks add behaviour around the model; those of one kind run in the order they were added. A program that runs
+  # through a `Host` does not call them.
+  #
+  # ```
+  # program = TUIUtil::Program.new(model)
+  # program.before_update { |msg| msg.is_a?(TUIUtil::PasteMsg) ? nil : msg }
+  # program.on_error { |error| Log.error(exception: error) { "crashed" } }
+  # program.run
+  # ```
   class Program
     getter model : Model
     getter timeout : Time::Span
@@ -203,6 +222,13 @@ module TUIUtil
     @parser = InputParser.new
     @pointer : {Int32, Int32}? = nil
     @shape = VTUtil::PointerShape::Default
+
+    @on_start = [] of ->
+    @on_stop = [] of ->
+    @on_resize = [] of Int32, Int32 ->
+    @before_update = [] of Msg -> Msg?
+    @after_render = [] of ->
+    @on_error = [] of Exception ->
 
     MOUSE_ON  = "\e[?1000h\e[?1006h"
     MOUSE_OFF = "\e[?1006l\e[?1000l"
@@ -220,6 +246,40 @@ module TUIUtil
                    @alt_screen : Bool = false, @input : Bool = true, @mouse : Bool = false, @drag : Bool = false,
                    @hover : Bool = false, @self_ending : Bool = false, key_map : KeyMap? = nil, @host : Host? = nil)
       @model = key_map.wrap(@model) if key_map
+    end
+
+    # Calls *block* once the program has the terminal, before `Model#init`.
+    def on_start(&block : ->) : Nil
+      @on_start << block
+    end
+
+    # Calls *block* once the terminal is restored, however the program ended.
+    def on_stop(&block : ->) : Nil
+      @on_stop << block
+    end
+
+    # Calls *block* with the terminal's width and height at start and on every resize, before the model learns of it.
+    def on_resize(&block : Int32, Int32 ->) : Nil
+      @on_resize << block
+    end
+
+    # Passes every message through *block* before the model gets it.
+    #
+    # The model gets the message *block* returns; nil drops the message and skips the redraw.
+    def before_update(&block : Msg -> Msg?) : Nil
+      @before_update << block
+    end
+
+    # Calls *block* after every frame, whether or not it changed the screen.
+    def after_render(&block : ->) : Nil
+      @after_render << block
+    end
+
+    # Calls *block* with an exception that ends the program, once the terminal is restored; `#run` then raises it.
+    #
+    # With this hook an exception in a command ends the program too. `Aborted` and `TimedOut` are no errors here.
+    def on_error(&block : Exception ->) : Nil
+      @on_error << block
     end
 
     # Sends *msg* to the model from another fiber.
@@ -244,6 +304,20 @@ module TUIUtil
       end
       @tty = tty = @input ? Term.open_input : nil
       raise Error.new("no terminal to read keys from") if tty.nil? && endless?
+      reason = begin
+        drive(tty)
+      rescue error
+        @on_error.each(&.call(error))
+        raise error
+      end
+      case reason
+      when :interrupt then raise Aborted.new
+      when :timeout   then raise TimedOut.new
+      end
+    end
+
+    # Runs the model on the terminal, restores the terminal and returns why the program ended.
+    private def drive(tty : IO::FileDescriptor?) : Symbol
       renderer = Renderer.new(@output, alt_screen: @alt_screen)
       locator = MouseLocator.new(renderer)
       reason = nil
@@ -258,8 +332,9 @@ module TUIUtil
         spawn_reader(tty) if tty
         start_timeout
         send_size(tty)
+        @on_start.each(&.call)
         execute(@model.init)
-        renderer.render(@model.view)
+        draw(renderer)
         reason = loop_messages(renderer, locator)
       ensure
         await_answer(locator)
@@ -275,11 +350,14 @@ module TUIUtil
           t.cooked!
           t.close
         end
+        @on_stop.each(&.call)
       end
-      case reason
-      when :interrupt then raise Aborted.new
-      when :timeout   then raise TimedOut.new
-      end
+      reason
+    end
+
+    private def draw(renderer : Renderer) : Nil
+      renderer.render(@model.view)
+      @after_render.each(&.call)
     end
 
     private def start_timeout : Nil
@@ -342,6 +420,7 @@ module TUIUtil
         when QuitMsg      then return :quit
         when InterruptMsg then return :interrupt
         when TimeoutMsg   then return :timeout
+        when FailureMsg   then raise msg.error
         when BatchMsg
           msg.cmds.each { |c| execute(c) }
           next
@@ -352,6 +431,8 @@ module TUIUtil
         when ResizeMsg
           renderer.invalidate
           @pointer = nil
+          width, height = msg.width, msg.height
+          @on_resize.each(&.call(width, height))
         when MouseMsg
           msg = locator.locate(msg) { expect_answer(locator.question) } || next
         when CursorMsg
@@ -369,11 +450,12 @@ module TUIUtil
 
     # Gives *msg* to the model and draws the result; returns why the program ends, if it does.
     private def update(msg : Msg, renderer : Renderer) : Symbol?
+      @before_update.each { |hook| msg = hook.call(msg) || return nil }
       cmd = @model.update(msg)
       return :quit if cmd == QUIT
       return :interrupt if cmd == INTERRUPT
       execute(cmd)
-      renderer.render(@model.view)
+      draw(renderer)
       @pointer = {msg.x, msg.y} if msg.is_a?(MouseMsg)
       @pointer.try { |x, y| shape_pointer(@model.pointer_shape(x, y)) }
       nil
@@ -401,7 +483,7 @@ module TUIUtil
       end
       renderer.start
       report_mouse(true)
-      renderer.render(@model.view)
+      draw(renderer)
       msg.callback.call(success)
     end
 
@@ -416,7 +498,12 @@ module TUIUtil
         return
       end
       spawn do
-        msg = cmd.call
+        msg = begin
+          cmd.call
+        rescue error
+          raise error if @on_error.empty?
+          FailureMsg.new(error)
+        end
         @channel.send(msg) if msg && !@done
       end
     end
