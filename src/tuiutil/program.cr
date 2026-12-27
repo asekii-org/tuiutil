@@ -199,7 +199,8 @@ module TUIUtil
 
   # Returns a command that runs every one of *cmds*.
   def self.batch(cmds : Enumerable(Cmd?)) : Cmd?
-    list = cmds.to_a.compact
+    list = [] of Cmd
+    cmds.each { |cmd| list << cmd if cmd }
     return nil if list.empty?
     return list.first if list.size == 1
     -> { BatchMsg.new(list).as(Msg?) }

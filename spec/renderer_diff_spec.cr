@@ -78,7 +78,7 @@ describe "TUIUtil::Renderer line updates" do
   it "writes only the lines that changed" do
     screen do |s|
       s.draw("one\ntwo\nthree")
-      s.draw("one\n2\nthree").should eq "\e[1A\r\e[2K2\e[1B"
+      s.draw("one\n2\nthree").should eq "\e[?2026h\e[1A\r\e[2K2\e[1B\e[?2026l"
       s.terminal.row_text(0).rstrip.should eq "one"
       s.terminal.row_text(1).rstrip.should eq "2"
       s.terminal.row_text(2).rstrip.should eq "three"
