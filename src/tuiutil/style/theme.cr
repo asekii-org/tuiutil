@@ -133,8 +133,9 @@ module TUIUtil
       end
     end
 
-    # The one of *a* and *b* that differs more in brightness from *background*.
     private def self.readable(background : Color, a : Color, b : Color) : Color
+      # The one that differs more in brightness from the background. Above the method, this comment would break
+      # `crystal docs`: the body of a `record` goes through a macro.
       luma = luma(background)
       (luma(a) - luma).abs >= (luma(b) - luma).abs ? a : b
     end
