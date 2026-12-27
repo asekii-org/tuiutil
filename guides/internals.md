@@ -49,6 +49,10 @@ For people and agents who change tuiutil itself.
   terminals answer in order. What is unanswered by then never will be.
 - Answers must be read before the terminal changes hands, or the shell takes them
   for typed text. `Program` does so in `await_answer`, `Session` in `drain`.
+- `quiet_keys` ends key events before the terminal changes hands and asks a
+  question, so that the release of the last key does not reach the shell.
+- A release does not tell the text, so the parser keeps each pressed key and
+  names the release after it.
 - The parser drops answers unless `expect_replies` is set. OSC answers are
   buffered apart, since a split one would be flushed as typed keys.
 

@@ -11,12 +11,48 @@ module TUIUtil
   # A key the user pressed.
   class KeyMsg < Msg
     getter key : Key
+    # Whether the key was held down until it came again. Without `key_events: true` repeats look like presses.
+    getter? repeat : Bool
+    # Whether a `KeyReleaseMsg` will tell when the key is let go. It never does without `key_events: true`, or in a
+    # terminal that does not report releases.
+    getter? release_follows : Bool
+
+    def initialize(@key : Key, *, @repeat = false, @release_follows = false)
+    end
+
+    def to_s(io : IO) : Nil
+      @key.to_s(io)
+    end
+  end
+
+  # A key the user let go, sent to programs with `key_events: true`.
+  class KeyReleaseMsg < Msg
+    # The key as its `KeyMsg` had it, also when a modifier was let go first.
+    getter key : Key
 
     def initialize(@key : Key)
     end
 
     def to_s(io : IO) : Nil
       @key.to_s(io)
+    end
+  end
+
+  # A modifier key pressed or let go by itself, sent to programs with `key_events: true`.
+  class ModifierMsg < Msg
+    enum Modifier
+      Ctrl
+      Alt
+      Super
+      Shift
+    end
+
+    getter modifier : Modifier
+    getter? release : Bool
+    # Whether it is the key on the right side.
+    getter? right : Bool
+
+    def initialize(@modifier : Modifier, *, @release = false, @right = false)
     end
   end
 

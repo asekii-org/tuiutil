@@ -64,16 +64,20 @@ module TUIUtil
     # A paste brings the first of them that is on offer, as a `ClipboardDataMsg`, and otherwise text as a `PasteMsg`;
     # list `text/plain` to prefer it to what follows.
     #
+    # *key_events* tells more about keys, in terminals that speak kitty's keyboard protocol: `KeyMsg#repeat?`, a
+    # `KeyReleaseMsg` when a key is let go and a `ModifierMsg` for modifier keys.
+    #
     # *key_map* renames keys before the model gets them. A *host* runs the model in place of the terminal.
     def initialize(@model : Model, *, @timeout : Time::Span = Time::Span.zero, @output : IO::FileDescriptor = STDERR,
                    @alt_screen : Bool = false, @input : Bool = true, @mouse : Bool = false, @drag : Bool = false,
                    @hover : Bool = false, @self_ending : Bool = false, focus : Bool = false,
                    drops : Bool = false, drag_out : Bool = false, colors : Bool = false,
-                   pastes : Array(String) = [] of String, @max_height : Int32? = nil,
+                   pastes : Array(String) = [] of String, key_events : Bool = false, @max_height : Int32? = nil,
                    key_map : KeyMap? = nil, @host : Host? = nil)
       @session = Session.new(@output, alt_screen: @alt_screen, input: @input, mouse: @mouse, drag: @drag,
         hover: @hover, focus: focus,
-        drops: drops, drag_out: drag_out, colors: colors, pastes: pastes, max_height: @max_height)
+        drops: drops, drag_out: drag_out, colors: colors, pastes: pastes, key_events: key_events,
+        max_height: @max_height)
       @status = Status.new(@output, Term.tty?(@output))
       @model = key_map.wrap(@model) if key_map
     end
@@ -169,7 +173,7 @@ module TUIUtil
         draw(renderer)
         reason = loop_messages(renderer, locator)
       ensure
-        @session.notifications.recall
+        prepare_handover
         await_answer(locator).each { |msg| finish(msg) }
         @done = true
         Signal::WINCH.reset
@@ -368,8 +372,14 @@ module TUIUtil
 
     # Closes what the terminal could still report about, for others to take it over.
     private def hand_over(locator : MouseLocator) : Nil
-      @session.notifications.recall
+      prepare_handover
       settle(locator)
+    end
+
+    private def prepare_handover : Nil
+      @session.notifications.recall
+      @session.quiet_keys
+      time_queries
     end
 
     # Closes open queries before the terminal changes hands, and sends on what arrived meanwhile.
@@ -484,6 +494,7 @@ module TUIUtil
       parser = @parser = InputParser.new
       parser.expect_drag_drop = @session.drag_drop.enabled?
       parser.expect_replies = true
+      parser.key_events = @session.key_events?
       spawn do
         Program.read_input(tty, parser, cooked) do |msgs|
           msgs.each { |m| @channel.send(m) unless @done }

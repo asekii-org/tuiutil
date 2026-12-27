@@ -103,6 +103,18 @@ private module App
     end
   end
 
+  # Reports what keys do.
+  class KeysModel < Model
+    def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+      case msg
+      when TUIUtil::KeyReleaseMsg then App.report("up #{msg}")
+      when TUIUtil::ModifierMsg   then App.report("modifier #{msg.modifier}")
+      when TUIUtil::KeyMsg        then App.report("down #{msg} #{msg.release_follows?}")
+      end
+      super
+    end
+  end
+
   def self.report(line : String) : Nil
     STDOUT.puts line
     STDOUT.flush
@@ -123,6 +135,7 @@ private module App
     when "drop"      then TUIUtil::Program.new(DropModel.new, alt_screen: true, drops: true).run
     when "status"    then TUIUtil::Program.new(StatusModel.new).run
     when "colors"    then TUIUtil::Program.new(QueryModel.new, colors: true).run
+    when "keys"      then TUIUtil::Program.new(KeysModel.new, key_events: true).run
     when "clipboard" then TUIUtil::Program.new(ClipboardModel.new, pastes: ["image/png"]).run
     when "notify"    then TUIUtil::Program.new(NotifyModel.new).run
     when "query"
@@ -617,6 +630,51 @@ describe "notifications" do
       screen.wait_report("done")
       screen.type("\r")
       screen.wait_report("ended")
+    end
+  end
+end
+
+describe "key events" do
+  it "are asked for, and leave no release to the shell" do
+    Screen.open("keys") do |screen|
+      screen.wait_written(TUIUtil::Renderer::KITTY_EVENTS_ON)
+      screen.wait_written("\e[?u")
+      screen.type("\e[?31u\e[?62c")
+      screen.type("\e[97;1;97u\e[97;1:3u")
+      screen.wait_report("down a true")
+      screen.wait_report("up a")
+      screen.type("\e[113;1;113u")
+      screen.wait_written(TUIUtil::Renderer::KITTY_OFF)
+      screen.type("\e[113;1:3u\e[?62c")
+      screen.wait_report("done")
+      screen.type("\r")
+      screen.wait_report(%(typed ""))
+      screen.written.scan(TUIUtil::Renderer::KITTY_OFF).size.should eq 1
+    end
+  end
+
+  it "are not promised by a terminal that stays silent" do
+    Screen.open("keys") do |screen|
+      screen.wait_written("drawn")
+      screen.type("a")
+      screen.wait_report("down a false")
+      screen.type("q")
+      screen.wait_report("done")
+    end
+  end
+
+  it "come back after a suspension" do
+    Screen.open("keys", job: true) do |screen|
+      screen.wait_written("drawn")
+      screen.type("z")
+      screen.wait_report("stopped")
+      screen.type("\r")
+      screen.wait_written(TUIUtil::Renderer::KITTY_EVENTS_ON, 2)
+      screen.type("q")
+      screen.wait_report("done")
+      screen.type("\r")
+      screen.wait_report("ended")
+      screen.written.scan(TUIUtil::Renderer::KITTY_OFF).size.should eq 2
     end
   end
 end

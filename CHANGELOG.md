@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.9.0] - 2026-12-27
+
+### Added
+
+- clipboard: read, write and paste any MIME type through the terminal
+- clipboard: exchange any MIME type through the desktop's clipboard programs
+- notifications: show notifications with buttons, icons and answers
+- input: report key releases, repeats and modifier keys
+
 ## [0.8.1] - 2026-12-27
 
 ### Fixed

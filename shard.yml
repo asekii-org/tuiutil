@@ -1,5 +1,5 @@
 name: tuiutil
-version: 0.8.1
+version: 0.9.0
 
 description: |
   Headless building blocks for terminal user interfaces: program loop,

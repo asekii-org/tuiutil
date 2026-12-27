@@ -10,7 +10,7 @@ Input reaches `Model#update` as messages.
 
 | Message     | Carries                                                                  |
 |-------------|--------------------------------------------------------------------------|
-| `KeyMsg`    | `key`                                                                    |
+| `KeyMsg`    | `key`, and `repeat?` with [key events](#key-events)                      |
 | `PasteMsg`  | `text`                                                                   |
 | `MouseMsg`  | `x`, `y`, `button`, modifiers, `press?`, `release?`, `motion?`, `wheel?` |
 | `ResizeMsg` | `width`, `height`                                                        |
@@ -50,6 +50,47 @@ end
 - `pending?` tells whether a sequence has begun, and `reset` drops it.
 - `disable` and `enable` switch an action off and on.
 - `help` lists the keys and texts of the actions.
+
+## Key events
+
+With `key_events: true` on the program, terminals that speak kitty's keyboard
+protocol tell more:
+
+| Message         | Tells                                                          |
+|-----------------|----------------------------------------------------------------|
+| `KeyMsg`        | `repeat?` is true while the key is held down                   |
+| `KeyReleaseMsg` | `key` was let go, named as it was pressed                      |
+| `ModifierMsg`   | `modifier` went down, or up with `release?`; `right?` its side |
+
+- A release is no `KeyMsg`, so key handling you have keeps working.
+- Other terminals send plain `KeyMsg`s. `release_follows?` tells whether a
+  release will come, so never wait for one without it.
+- Releases are lost while the terminal has no focus. Add `focus: true`, and
+  `HeldKeys` and `KeyHold` let go by themselves.
+
+| Class         | Does                                                             |
+|---------------|------------------------------------------------------------------|
+| `HeldKeys`    | knows which keys are down, for chords and movement               |
+| `KeyHold`     | tells a tap of a key from holding it                             |
+| `KeyCounter`  | counts quick presses, as for esc twice; works without key events |
+| `ModifierTap` | tells when shift, ctrl, alt or super is tapped alone, and counts |
+
+```crystal
+@hold = TUIUtil::KeyHold.new("space")
+
+def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+  @hold.update(msg) do |gesture|
+    case gesture
+    when .tapped?   then toggle
+    when .held?     then start_talking
+    when .released? then stop_talking
+    end
+  end
+end
+```
+
+Without release reports `KeyHold` calls every press a tap, so offer what holding
+does in another way too.
 
 ## Remapping keys
 
