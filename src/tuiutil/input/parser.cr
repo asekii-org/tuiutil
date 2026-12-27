@@ -9,8 +9,8 @@ module TUIUtil
     # Begins the terminal's answer to a clipboard request.
     CLIPBOARD_START         = "\e]52;"
     private DRAG_DROP_START = "\e]72;"
-    # Begin the answers about colors and the clipboard.
-    private REPLY_STARTS = {"\e]10;", "\e]11;", CLIPBOARD_START, "\e]5522;"}
+    # Begin the answers about colors, the clipboard and notifications.
+    private REPLY_STARTS = {"\e]10;", "\e]11;", CLIPBOARD_START, "\e]5522;", "\e]99;"}
 
     CSI_FINALS = {
       'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
@@ -86,7 +86,7 @@ module TUIUtil
     # Set while the terminal may report drags.
     property? expect_drag_drop : Bool = false
 
-    # Whether answers to `Queries` and about the clipboard are read. Otherwise they are dropped.
+    # Whether answers to `Queries` and about the clipboard and notifications are read. Otherwise they are dropped.
     # :nodoc:
     property? expect_replies : Bool = false
 
@@ -167,6 +167,7 @@ module TUIUtil
       case body
       when .starts_with?("72;")    then msgs << DragDrop::Report.new(body)
       when .starts_with?(/1[01];/) then msgs << Queries::Reply.new(body)
+      when .starts_with?("99;")    then msgs << Notifications::Report.new(body)
       else                              msgs << Clipboard::Report.new(body)
       end
       j + 1

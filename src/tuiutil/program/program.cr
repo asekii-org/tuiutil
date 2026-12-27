@@ -169,6 +169,7 @@ module TUIUtil
         draw(renderer)
         reason = loop_messages(renderer, locator)
       ensure
+        @session.notifications.recall
         await_answer(locator).each { |msg| finish(msg) }
         @done = true
         Signal::WINCH.reset
@@ -206,7 +207,7 @@ module TUIUtil
 
     # Returns the next message. Those that already wait come before the frame, so that a burst is drawn once.
     private def next_message(renderer : Renderer) : Msg
-      @session.clipboard.take.try { |msg| return msg }
+      @session.take.try { |msg| return msg }
       if (stale = @stale) && Time.instant - stale < FRAME_WAIT
         select
         when msg = @channel.receive
@@ -240,30 +241,29 @@ module TUIUtil
     # other messages that arrived meanwhile.
     private def await_answer(locator : MouseLocator) : Array(Msg)
       others = [] of Msg
-      clipboard = @session.clipboard
-      # The clipboard's answer has no time limit of its own, since the terminal may have asked the user.
+      # Answers about the clipboard have no time limit of their own, since the terminal may have asked the user.
       deadline = Time.instant + Queries::PATIENCE
       loop do
-        while answer = clipboard.take
+        while answer = @session.take
           others << answer
         end
-        break unless locator.asking? || @session.queries.pending? || clipboard.pending?
-        left = clipboard.pending? ? Math.max(deadline - Time.instant, Time::Span.zero) : Queries::PATIENCE
+        break unless locator.asking? || @session.queries.pending? || @session.awaiting?
+        left = @session.awaiting? ? Math.max(deadline - Time.instant, Time::Span.zero) : Queries::PATIENCE
         select
         when msg = @channel.receive
           case msg
           when Queries::Reply, Queries::LateMsg
             query_answer(msg).try { |answer| others << answer }
             deadline = Time.instant + Queries::PATIENCE
-          when Clipboard::Report
-            clipboard.receive(msg.body)
+          when Clipboard::Report, Notifications::Report
+            @session.exchange(msg)
             deadline = Time.instant + Queries::PATIENCE
           when CursorMsg     then locator.reset
           when CursorLateMsg then locator.give_up(msg.question)
           else                    others << msg
           end
         when timeout(left)
-          clipboard.give_up
+          @session.give_up
         end
       end
       others
@@ -303,7 +303,10 @@ module TUIUtil
     private def loop_messages(renderer : Renderer, locator : MouseLocator) : Symbol
       loop do
         msg = next_message(renderer)
-        msg = exchange(msg) || next
+        msg = @session.exchange(msg)
+        # The first request of a kind asks whether the terminal can do it.
+        time_queries
+        next unless msg
         case msg
         when QuitMsg      then return :quit
         when InterruptMsg then return :interrupt
@@ -317,11 +320,11 @@ module TUIUtil
           next
         when ExecMsg
           catch_up(renderer)
-          settle(locator)
+          hand_over(locator)
           msg = exec(msg, renderer) || next
         when SuspendMsg
           catch_up(renderer)
-          settle(locator)
+          hand_over(locator)
           suspend
           msg = resize(size_msg, renderer)
         when ScreenMsg
@@ -363,6 +366,12 @@ module TUIUtil
       end
     end
 
+    # Closes what the terminal could still report about, for others to take it over.
+    private def hand_over(locator : MouseLocator) : Nil
+      @session.notifications.recall
+      settle(locator)
+    end
+
     # Closes open queries before the terminal changes hands, and sends on what arrived meanwhile.
     private def settle(locator : MouseLocator) : Nil
       others = await_answer(locator)
@@ -377,25 +386,6 @@ module TUIUtil
       width, height = msg.width, msg.height
       @on_resize.each(&.call(width, height))
       msg
-    end
-
-    # Handles what concerns only the drag and clipboard protocols and returns what the model should hear.
-    private def exchange(msg : Msg) : Msg?
-      case msg
-      when DragDrop::Report   then @session.drag_drop.receive(msg.body)
-      when DragDrop::Request  then msg.perform(@session.drag_drop) if @session.tty
-      when Clipboard::Report  then clipboard(&.receive(msg.body))
-      when Clipboard::Request then clipboard { |client| msg.perform(client) }
-      when AskClipboardMsg    then clipboard(&.ask)
-      else                         msg
-      end
-    end
-
-    # Yields the clipboard, whose answers `#next_message` takes.
-    private def clipboard(& : Clipboard::Client ->) : Nil
-      yield @session.clipboard
-      # The first request asks whether the terminal speaks the protocol.
-      time_queries
     end
 
     private def trap_suspend : Nil

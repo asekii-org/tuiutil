@@ -88,6 +88,21 @@ private module App
     end
   end
 
+  # Shows notifications and reports their answers.
+  class NotifyModel < Model
+    def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+      case msg
+      when TUIUtil::NotificationMsg then App.report("#{msg.kind} #{msg.id} #{msg.button}")
+      when TUIUtil::KeyMsg
+        case msg.to_s
+        when "n" then return TUIUtil.notify(TUIUtil::Notification.new("hi", id: "a", buttons: ["Yes", "No"]))
+        when "p" then return TUIUtil.notify(TUIUtil::Notification.new("plain"))
+        end
+      end
+      super
+    end
+  end
+
   def self.report(line : String) : Nil
     STDOUT.puts line
     STDOUT.flush
@@ -109,6 +124,7 @@ private module App
     when "status"    then TUIUtil::Program.new(StatusModel.new).run
     when "colors"    then TUIUtil::Program.new(QueryModel.new, colors: true).run
     when "clipboard" then TUIUtil::Program.new(ClipboardModel.new, pastes: ["image/png"]).run
+    when "notify"    then TUIUtil::Program.new(NotifyModel.new).run
     when "query"
       TUIUtil::Session.open(STDERR, colors: true) do |session|
         report("open")
@@ -533,6 +549,74 @@ describe "the terminal's clipboard" do
       screen.type("q")
       screen.wait_report("done")
       screen.written.should_not contain("5522")
+    end
+  end
+end
+
+describe "notifications" do
+  it "answer through a real emulator, and close when the program ends" do
+    Screen.open("notify", answers: true) do |screen|
+      notes = [] of VTUtil::Terminal::Notification
+      screen.terminal.on_event do |event|
+        case event
+        when VTUtil::Terminal::Event::Notification       then notes << event.notification
+        when VTUtil::Terminal::Event::NotificationClosed then event.notification.closed!
+        end
+      end
+      screen.wait_written("drawn")
+      screen.type("p")
+      screen.type("n")
+      screen.wait_written(":d=1;", 2)
+      sleep 20.milliseconds
+      notes.last.activated(1)
+      screen.wait_report("Clicked a No")
+      screen.type("q")
+      screen.wait_report("done")
+      notes.map(&.closed?).should eq [false, true]
+      screen.type("\r")
+      screen.wait_report(%(typed ""))
+    end
+  end
+
+  it "keep no late report for the shell" do
+    Screen.open("notify") do |screen|
+      screen.wait_written("drawn")
+      screen.type("n")
+      screen.wait_written("p=?;")
+      prefix = screen.written.match!(/i=([^:]+):p=\?/)[1]
+      screen.type("\e]99;i=#{prefix}:p=?;a=report\e\\\e[?62c")
+      screen.wait_written(":d=1;")
+      screen.type("q")
+      screen.wait_written(":p=close;")
+      # The terminal does not list a notification the desktop has not shown yet.
+      screen.type("\e]99;i=#{prefix}:p=alive;\e\\")
+      sleep 50.milliseconds
+      screen.reports.should_not contain "done"
+      screen.type("\e]99;i=#{prefix}-1:p=close;\e\\")
+      screen.wait_report("done")
+      screen.type("\r")
+      screen.wait_report(%(typed ""))
+    end
+  end
+
+  it "close before a suspension, which the model hears of" do
+    Screen.open("notify", job: true) do |screen|
+      screen.wait_written("drawn")
+      screen.type("n")
+      screen.wait_written("p=?;")
+      prefix = screen.written.match!(/i=([^:]+):p=\?/)[1]
+      screen.type("\e]99;i=#{prefix}:p=?;a=report\e\\\e[?62c")
+      screen.wait_written(":d=1;")
+      screen.type("z")
+      screen.wait_written(":p=close;")
+      screen.type("\e]99;i=#{prefix}-1:p=close;\e\\")
+      screen.wait_report("stopped")
+      screen.type("\r")
+      screen.wait_report("Closed a ")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.type("\r")
+      screen.wait_report("ended")
     end
   end
 end

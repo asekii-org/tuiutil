@@ -52,7 +52,7 @@ returns a message for `update`, or `nil`.
 | `TUIUtil.alt_screen(on)`     | enters or leaves the alternate screen      |
 | `TUIUtil.window_title(text)` | sets the window title, `nil` restores it   |
 | `TUIUtil.progress(percent)`  | shows progress in the tab or taskbar       |
-| `TUIUtil.notify(text)`       | shows a desktop notification               |
+| `TUIUtil.notify(text)`       | shows a desktop notification, see below    |
 | `TUIUtil.ask_mode(mode)`     | asks what the terminal supports            |
 
 `Program#send` hands a message to a running program from another fiber.
@@ -61,6 +61,31 @@ Title and progress go away when the program ends or hands over the terminal.
 `progress` also takes a state, `:normal`, `:error`, `:busy` or `:paused`, and
 `nil` to remove it. `notify` takes a title as second argument. Terminals without
 support ignore progress and notifications.
+
+## Notifications
+
+`TUIUtil.notify` also takes a `Notification`, which can have buttons, an icon or
+image, a sound, an urgency and a timeout:
+
+```crystal
+note = TUIUtil::Notification.new("3 errors", title: "Build failed", id: "build",
+  icon: "error", occasion: :unfocused, buttons: ["Retry"])
+TUIUtil.notify(note)
+
+# in update
+when TUIUtil::NotificationMsg
+  return build if msg.id == "build" && msg.button == "Retry"
+```
+
+- A notification replaces the one with the same `id`;
+  `TUIUtil.close_notification(id)` closes it.
+- With buttons or `report: true` it sends a `NotificationMsg` when it is clicked
+  and when it closes. It closes when the program ends or hands over the terminal,
+  since the shell would get its answer. Others stay.
+- `occasion: :unfocused` shows it only while the user looks elsewhere.
+- Terminals without kitty's notification protocol show title and text and send no
+  message, so offer the same action in the view as well.
+- Do not batch it with `QUIT`: the program may end before it is shown.
 
 ## Inline and full screen
 
@@ -144,8 +169,8 @@ A program run by a `Host` does not call them.
 
 A model that runs other models:
 
-- passes their `AskClipboardMsg`, `Clipboard::Request`, `DragDrop::Request` and
-  `Queries::Request` on to the program,
+- passes their `AskClipboardMsg`, `Clipboard::Request`, `DragDrop::Request`,
+  `Notifications::Request` and `Queries::Request` on to the program,
 - decides whether to pass on `Status::Request`, which changes the title,
   progress or notifications of the whole terminal,
 - moves their `text_cursor` with `TextCursor#offset`,

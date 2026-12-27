@@ -24,7 +24,7 @@ module TUIUtil
   end
 
   # Returns a command that shows *text* as a desktop notification, under *title* if given. Terminals without support
-  # ignore it, and fewer support a title.
+  # ignore it, and fewer support a title. A `Notification` can do more.
   def self.notify(text : String, title : String? = nil) : Cmd
     status_cmd { |status| status.notify(text, title) }
   end
@@ -82,14 +82,7 @@ module TUIUtil
 
     # Shows *text* as a desktop notification.
     def notify(text : String, title : String?) : Nil
-      text = plain(text)
-      if title
-        write("\e]777;notify;#{plain(title).tr(";", ",")};#{text}\e\\")
-      else
-        # A number in front would make it another command, such as progress.
-        text = " #{text}" if text.matches?(/\A\d+(;|\z)/)
-        write("\e]9;#{text}\e\\")
-      end
+      write(Notifications.basic(text, title))
     end
 
     # Gives the terminal back as it was; `#show` brings the status back.

@@ -20,6 +20,7 @@ For people and agents who change tuiutil itself.
 | `src/tuiutil/term/`                  | raw mode, size, `Session`, `Status`, `Queries`   |
 | `src/tuiutil/term/clipboard/`        | clipboard programs, OSC 52 and OSC 5522          |
 | `src/tuiutil/term/drag_drop/`        | desktop drags, OSC 72                            |
+| `src/tuiutil/term/notifications/`    | OSC 99, and OSC 9 and 777 without it             |
 | `src/tuiutil/layout.cr`              | `Rect`, `Size`, `Axis`, `Layout`                 |
 | `src/tuiutil/behaviours/`            | one behaviour per file, click helpers            |
 | `src/tuiutil/style/`                 | opt-in look, loaded by `tuiutil/style`           |
@@ -67,6 +68,17 @@ For people and agents who change tuiutil itself.
   asking the user. `await_answer` and `drain` do not wait for long.
 - kitty is stricter than vtutil's emulator: only the last packet of a type may be
   padded, and the password of a paste counts only with a name and only once.
+
+## Notifications
+
+- `Session#exchange` hands drags, the clipboard and notifications what concerns
+  them, for `Program` too. `Session#take` returns their queued answers.
+- A click can come at any time, so `recall` closes what could still report before
+  the terminal changes hands, and `await_answer` waits for the close reports.
+- It asks for the list of open ones as well: one that never showed reports no
+  close. A new one is missing from that list until the desktop confirms it.
+- kitty joins the actions of all packets with its defaults, and adds up icon names.
+  So every packet names the actions, and one packet the icon.
 
 ## Renderer
 
