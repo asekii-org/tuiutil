@@ -76,6 +76,31 @@ module TUIUtil
       hi * 16 + lo
     end
 
+    # Returns the color a terminal reports as `rgb:r/g/b`, `rgba:r/g/b/a` or `#rgb`, with one to four hex digits for
+    # each part, or nil for anything else.
+    # :nodoc:
+    def self.parse_x11?(s : String) : Color?
+      parts = if digits = s.lchop?('#')
+                return nil unless digits.size.in?(3, 6, 9, 12)
+                digits.scan(/.{#{digits.size // 3}}/).map(&.[0])
+              elsif s.starts_with?("rgb:") || s.starts_with?("rgba:")
+                s.partition(':')[2].split('/')
+              end
+      return nil unless parts && parts.size >= 3
+      r, g, b = parts.first(3).map do |part|
+        return nil unless 1 <= part.size <= 4 && part.each_char.all?(&.hex?)
+        (part.to_i(16) * 255 / (16 ** part.size - 1)).round.to_i
+      end
+      rgb(r, g, b)
+    end
+
+    # Returns the brightness, from 0 to 255.
+    # :nodoc:
+    def luma : Float64
+      r, g, b = rgb
+      0.299 * r + 0.587 * g + 0.114 * b
+    end
+
     # Returns the red, green and blue components.
     def rgb : {Int32, Int32, Int32}
       case @kind

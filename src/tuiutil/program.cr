@@ -311,6 +311,8 @@ module TUIUtil
     @session : Session
     @status : Status
     @parser = InputParser.new
+    # The number of the last terminal query that has a time limit.
+    @timed = 0
     @pointer : {Int32, Int32}? = nil
     @shape = VTUtil::PointerShape::Default
 
@@ -338,15 +340,17 @@ module TUIUtil
     # *drops* takes drags from other windows as `DragMsg` and *drag_out* reports the start of a drag as
     # `DragGestureMsg`; neither needs *mouse*. See `DragDrop`.
     #
+    # *colors* sends the terminal's colors as a `ColorsMsg`, at start and when they change.
+    #
     # *key_map* renames keys before the model gets them. A *host* runs the model in place of the terminal.
     def initialize(@model : Model, *, @timeout : Time::Span = Time::Span.zero, @output : IO::FileDescriptor = STDERR,
                    @alt_screen : Bool = false, @input : Bool = true, @mouse : Bool = false, @drag : Bool = false,
                    @hover : Bool = false, @self_ending : Bool = false, focus : Bool = false,
-                   drops : Bool = false, drag_out : Bool = false,
+                   drops : Bool = false, drag_out : Bool = false, colors : Bool = false,
                    @max_height : Int32? = nil, key_map : KeyMap? = nil, @host : Host? = nil)
       @session = Session.new(@output, alt_screen: @alt_screen, input: @input, mouse: @mouse, drag: @drag,
         hover: @hover, focus: focus,
-        drops: drops, drag_out: drag_out, max_height: @max_height)
+        drops: drops, drag_out: drag_out, colors: colors, max_height: @max_height)
       @status = Status.new(@output, Term.tty?(@output))
       @model = key_map.wrap(@model) if key_map
     end
@@ -425,6 +429,7 @@ module TUIUtil
       reason = nil
       begin
         @session.start
+        time_queries
         Signal::WINCH.trap do
           @resized = true
           send_size
@@ -478,18 +483,43 @@ module TUIUtil
       @output.flush
     end
 
-    # Takes the answer to an open cursor query, so that it does not end up in the shell or an editor as typed text.
-    # Returns the other messages that arrived meanwhile.
+    # Takes the answers to open queries, so that they do not end up in the shell or an editor as typed text. Returns the
+    # other messages that arrived meanwhile.
     private def await_answer(locator : MouseLocator) : Array(Msg)
       others = [] of Msg
-      while locator.asking?
+      while locator.asking? || @session.queries.pending?
         case msg = @channel.receive
+        when Queries::Reply, Queries::LateMsg
+          query_answer(msg).try { |answer| others << answer }
         when CursorMsg     then locator.reset
         when CursorLateMsg then locator.give_up(msg.question)
         else                    others << msg
         end
       end
       others
+    end
+
+    # Gives the terminal limited time to answer the latest query.
+    private def time_queries : Nil
+      number = @session.queries.number
+      return if number == @timed
+      @timed = number
+      spawn do
+        sleep Queries::PATIENCE
+        @channel.send(Queries::LateMsg.new(number)) unless @done
+      end
+    end
+
+    # Takes an answer of the terminal, or its absence, and returns what the model should hear.
+    private def query_answer(msg : Queries::Reply | Queries::LateMsg) : Msg?
+      queries = @session.queries
+      case msg
+      in Queries::Reply
+        # A new color scheme makes for another question.
+        queries.receive(msg).tap { time_queries }
+      in Queries::LateMsg
+        queries.give_up(msg.number)
+      end
     end
 
     private def expect_answer(question : Int32) : Nil
@@ -533,6 +563,15 @@ module TUIUtil
         when AskClipboardMsg
           ask_clipboard
           next
+        when Queries::Request
+          if @session.tty
+            @session.queries.ask_mode(msg.mode)
+            time_queries
+            next
+          end
+          msg = ModeMsg.new(msg.mode, :unknown)
+        when Queries::Reply, Queries::LateMsg
+          msg = query_answer(msg) || next
         when ResizeMsg
           resize(msg, renderer)
         when PointerMsg
@@ -550,7 +589,7 @@ module TUIUtil
       end
     end
 
-    # Closes an open cursor query before the terminal changes hands, and sends on what arrived meanwhile.
+    # Closes open queries before the terminal changes hands, and sends on what arrived meanwhile.
     private def settle(locator : MouseLocator) : Nil
       others = await_answer(locator)
       spawn { others.each { |other| send(other) } } unless others.empty?
@@ -604,6 +643,7 @@ module TUIUtil
 
     private def take : Nil
       @session.start
+      time_queries
       @status.show
       spawn_reader
     end
@@ -677,6 +717,7 @@ module TUIUtil
       cooked = @session.cooked
       parser = @parser = InputParser.new
       parser.expect_drag_drop = @session.drag_drop.enabled?
+      parser.expect_replies = true
       spawn do
         Program.read_input(tty, parser, cooked) do |msgs|
           msgs.each { |m| @channel.send(m) unless @done }

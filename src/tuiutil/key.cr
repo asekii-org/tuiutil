@@ -78,6 +78,7 @@ module TUIUtil
     # Begins the terminal's answer to a clipboard request.
     CLIPBOARD_START         = "\e]52;"
     private DRAG_DROP_START = "\e]72;"
+    private COLOR_STARTS    = {"\e]10;", "\e]11;"}
 
     CSI_FINALS = {
       'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
@@ -141,7 +142,7 @@ module TUIUtil
 
     @pending = Bytes.empty
     @paste : IO::Memory? = nil
-    # The clipboard or drag reply read so far, without its introducer.
+    # The clipboard, drag or color reply read so far, without its introducer.
     @reply : IO::Memory? = nil
 
     # Whether the next `ESC[row;colR` answers a cursor query. Otherwise it is F3 with modifiers, which some
@@ -157,8 +158,12 @@ module TUIUtil
     # Set while the terminal may report drags.
     property? expect_drag_drop : Bool = false
 
+    # Whether answers to `Queries` are read. Otherwise they are dropped.
+    # :nodoc:
+    property? expect_replies : Bool = false
+
     # Returns whether bytes of an unfinished sequence wait for the rest, outside a paste or
-    # clipboard or drag reply.
+    # clipboard, drag or color reply.
     #
     # A reader that sees this should call `#feed` with *flush* once no more bytes come within a short time.
     def pending? : Bool
@@ -209,7 +214,7 @@ module TUIUtil
       buf.size
     end
 
-    # Adds the bytes of a clipboard or drag reply from *i* on to *reply* and returns where parsing goes on.
+    # Adds the bytes of a clipboard, drag or color reply from *i* on to *reply* and returns where parsing goes on.
     private def take_reply(buf : Bytes, i : Int32, reply : IO::Memory, msgs : Array(Msg)) : Int32
       j = i
       while j < buf.size && buf[j] != 0x07 && buf[j] != 0x1b
@@ -231,8 +236,9 @@ module TUIUtil
       end
       @reply = nil
       body = String.new(reply.to_slice)
-      if body.starts_with?("72;")
-        msgs << DragDrop::Report.new(body)
+      case body
+      when .starts_with?("72;")    then msgs << DragDrop::Report.new(body)
+      when .starts_with?(/1[01];/) then msgs << Queries::Reply.new(body)
       else
         @expect_clipboard = false
         Clipboard.parse(body).try { |text| msgs << ClipboardMsg.new(text) }
@@ -341,7 +347,8 @@ module TUIUtil
         1
       else
         if (@expect_clipboard && starts?(buf, i, CLIPBOARD_START)) ||
-           (@expect_drag_drop && starts?(buf, i, DRAG_DROP_START))
+           (@expect_drag_drop && starts?(buf, i, DRAG_DROP_START)) ||
+           (@expect_replies && COLOR_STARTS.any? { |start| starts?(buf, i, start) })
           @reply = IO::Memory.new
           return 2
         end
@@ -455,6 +462,10 @@ module TUIUtil
       end
       if params.starts_with?('<') && final.in?('M', 'm')
         mouse(params, final == 'm').try { |m| msgs << m }
+        return len
+      end
+      if @expect_replies && params.starts_with?('?') && final.in?('c', 'n', 'y')
+        msgs << Queries::Reply.new(params + final)
         return len
       end
       return len if params.starts_with?('<') || params.starts_with?('?') || params.starts_with?('>') ||

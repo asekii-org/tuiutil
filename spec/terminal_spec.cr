@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "vtutil/vt"
 
 # Keys come from the controlling terminal, and suspending stops a whole process group. So these specs run their own
 # binary again on a pty: with `VARIABLE` set it is one of the programs below instead of the specs.
@@ -48,6 +49,23 @@ private module App
     end
   end
 
+  # Reports the terminal's colors, and asks for a mode on "m".
+  class QueryModel < Model
+    def update(msg : TUIUtil::Msg) : TUIUtil::Cmd?
+      case msg
+      when TUIUtil::ColorsMsg
+        App.report("colors #{msg.background.rgb} #{msg.text.try(&.rgb)} #{msg.dark? ? "dark" : "light"}")
+      when TUIUtil::ModeMsg
+        App.report("mode #{msg.mode} #{msg.state}")
+      when TUIUtil::KeyMsg
+        return TUIUtil.ask_mode(2026) if msg.to_s == "m"
+        super
+      else
+        super
+      end
+    end
+  end
+
   def self.report(line : String) : Nil
     STDOUT.puts line
     STDOUT.flush
@@ -67,6 +85,15 @@ private module App
     when "focus"  then TUIUtil::Program.new(Model.new, focus: true).run
     when "drop"   then TUIUtil::Program.new(DropModel.new, alt_screen: true, drops: true).run
     when "status" then TUIUtil::Program.new(StatusModel.new).run
+    when "colors" then TUIUtil::Program.new(QueryModel.new, colors: true).run
+    when "query"
+      TUIUtil::Session.open(STDERR, colors: true) do |session|
+        report("open")
+        session.each_message do |msg|
+          report("colors #{msg.background.rgb}") if msg.is_a?(TUIUtil::ColorsMsg)
+          session.stop if msg.is_a?(TUIUtil::KeyMsg) && msg.to_s == "q"
+        end
+      end
     when "typed"
       report("ready")
       until TUIUtil::Term.pending(STDIN) > 0
@@ -102,7 +129,7 @@ if name = ENV[App::VARIABLE]?
     App.run(name)
     App.report("done")
     # The terminal hangs up when its first process ends, so stay until the spec has looked at it.
-    STDIN.gets
+    App.report("typed #{STDIN.gets.inspect}")
   rescue ex
     App.report("failed: #{ex.inspect_with_backtrace}")
     Process.exit(1)
@@ -130,11 +157,14 @@ private class Screen
   getter reports = [] of String
   getter process : Process
   getter pty : Xpty::UnixPty
+  getter terminal = VTUtil::Terminal.new(40, 10)
 
+  @emulator : VTUtil::Emulator? = nil
   @written = IO::Memory.new
 
-  def self.open(name : String, *, job : Bool = false, & : Screen ->) : Nil
-    screen = new(name, job)
+  # With *answers* a terminal emulator answers the program.
+  def self.open(name : String, *, job : Bool = false, answers : Bool = false, & : Screen ->) : Nil
+    screen = new(name, job, answers)
     begin
       yield screen
     ensure
@@ -142,11 +172,14 @@ private class Screen
     end
   end
 
-  def initialize(name : String, @job : Bool)
+  def initialize(name : String, @job : Bool, answers : Bool)
     program = Process.executable_path || raise "no path to the spec binary"
     command, args = job ? {"bash", ["-mc", JOB, program]} : {program, [] of String}
     @pty = Xpty::UnixPty.new(40, 10)
     @process = @pty.spawn(command, args, env: {App::VARIABLE => name}, output: Process::Redirect::Pipe)
+    if answers
+      @emulator = VTUtil::Emulator.new(@terminal).tap(&.on_output { |bytes| type(String.new(bytes)) })
+    end
     spawn { drain }
     spawn { collect }
   end
@@ -206,6 +239,7 @@ private class Screen
     buffer = Bytes.new(4096)
     while (count = @pty.master.read(buffer)) > 0
       @written.write(buffer[0, count])
+      @emulator.try(&.feed(buffer[0, count]))
     end
   rescue IO::Error
     # The pty closed.
@@ -282,6 +316,76 @@ describe "drag and drop" do
       screen.wait_report("done")
       screen.wait_written("\e[?25h")
       screen.written.should_not contain("\e]72;")
+    end
+  end
+end
+
+describe "terminal queries" do
+  it "tell the program the colors of a real emulator, and their changes" do
+    Screen.open("colors", answers: true) do |screen|
+      screen.wait_report("colors {0, 0, 0} {229, 229, 229} dark")
+      screen.terminal.colors.foreground = "#102030"
+      screen.terminal.colors.background = "#ffffff"
+      screen.type("\e[?997;2n")
+      screen.wait_report("colors {255, 255, 255} {16, 32, 48} light")
+      screen.type("m")
+      screen.wait_report("mode 2026 Reset")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.wait_written(TUIUtil::Queries::COLORS_OFF)
+      screen.reports.count(&.starts_with?("colors")).should eq 2
+    end
+  end
+
+  it "end without an answer" do
+    Screen.open("colors") do |screen|
+      screen.wait_written(TUIUtil::Queries::ASK_COLORS)
+      screen.type("m")
+      screen.wait_report("mode 2026 Unknown")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.reports.any?(&.starts_with?("colors")).should be_false
+    end
+  end
+
+  {"colors", "query"}.each do |name|
+    it "leave no answer to the shell when #{name == "query" ? "a session" : "a program"} ends early" do
+      Screen.open(name) do |screen|
+        screen.wait_written(TUIUtil::Queries::ASK_END)
+        screen.type("q")
+        sleep 50.milliseconds
+        screen.reports.should_not contain "done"
+        screen.type("\e]10;rgb:0/0/0\e\\\e]11;rgb:f/f/f\e\\\e[?62c")
+        screen.wait_report("done")
+        screen.type("\r")
+        screen.wait_report(%(typed ""))
+      end
+    end
+  end
+
+  it "are asked again after a suspension" do
+    Screen.open("colors", job: true, answers: true) do |screen|
+      screen.wait_report("colors {0, 0, 0} {229, 229, 229} dark")
+      screen.type("z")
+      screen.wait_report("stopped")
+      screen.wait_written(TUIUtil::Queries::COLORS_OFF)
+      screen.terminal.colors.background = "#ffffff"
+      screen.type("\r")
+      screen.wait_report("colors {255, 255, 255} {229, 229, 229} light")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.type("\r")
+      screen.wait_report("ended")
+    end
+  end
+
+  it "are off by default" do
+    Screen.open("plain") do |screen|
+      screen.wait_written("drawn")
+      screen.type("q")
+      screen.wait_report("done")
+      screen.written.should_not contain(TUIUtil::Queries::ASK_END)
+      screen.written.should_not contain(TUIUtil::Queries::COLORS_ON)
     end
   end
 end
