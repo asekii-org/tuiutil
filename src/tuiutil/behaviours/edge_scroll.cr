@@ -1,3 +1,5 @@
+require "./timer"
+
 module TUIUtil
   # Keeps scrolling while a drag is held past the top or bottom of a view.
   #
@@ -9,15 +11,7 @@ module TUIUtil
   # ```
   class EdgeScroll
     # Scrolls the view of one `EdgeScroll` a step further.
-    class TickMsg < Msg
-      # :nodoc:
-      getter owner : UInt64
-      # :nodoc:
-      getter tag : Int32
-
-      # :nodoc:
-      def initialize(@owner : UInt64, @tag : Int32)
-      end
+    class TickMsg < Timer::TickMsg
     end
 
     # Rows scrolled at once, however far away the pointer is.
@@ -34,7 +28,7 @@ module TUIUtil
     getter y = 0
 
     @rows = 0
-    @tag = 0
+    @timer = Timer.new
 
     def initialize(*, @margin : Int32 = 0, @interval : Time::Span = 50.milliseconds)
     end
@@ -52,8 +46,7 @@ module TUIUtil
     # Yields the rows to scroll, negative for up, when *msg* is its own tick.
     # Returns the command for the next one.
     def update(msg : Msg, & : Int32 ->) : Cmd?
-      return unless msg.is_a?(TickMsg) && msg.owner == object_id && msg.tag == @tag
-      return unless active?
+      return unless @timer.handle(msg).fired?
       yield @rows
       tick if active?
     end
@@ -61,7 +54,7 @@ module TUIUtil
     # Stops scrolling.
     def stop : Nil
       @rows = 0
-      @tag += 1
+      @timer.stop
     end
 
     def active? : Bool
@@ -79,9 +72,7 @@ module TUIUtil
     end
 
     private def tick : Cmd
-      @tag += 1
-      owner, tag = object_id, @tag
-      TUIUtil.tick(@interval) { TickMsg.new(owner, tag).as(Msg?) }
+      @timer.start(@interval, TickMsg)
     end
   end
 end

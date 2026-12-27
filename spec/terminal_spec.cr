@@ -41,6 +41,13 @@ private module App
     end
   end
 
+  # Shows a title and progress.
+  class StatusModel < Model
+    def init : TUIUtil::Cmd?
+      TUIUtil.batch(TUIUtil.window_title("app"), TUIUtil.progress(40))
+    end
+  end
+
   def self.report(line : String) : Nil
     STDOUT.puts line
     STDOUT.flush
@@ -56,9 +63,10 @@ private module App
 
   def self.run(name : String) : Nil
     case name
-    when "plain" then TUIUtil::Program.new(Model.new).run
-    when "focus" then TUIUtil::Program.new(Model.new, focus: true).run
-    when "drop"  then TUIUtil::Program.new(DropModel.new, alt_screen: true, drops: true).run
+    when "plain"  then TUIUtil::Program.new(Model.new).run
+    when "focus"  then TUIUtil::Program.new(Model.new, focus: true).run
+    when "drop"   then TUIUtil::Program.new(DropModel.new, alt_screen: true, drops: true).run
+    when "status" then TUIUtil::Program.new(StatusModel.new).run
     when "typed"
       report("ready")
       until TUIUtil::Term.pending(STDIN) > 0
@@ -352,6 +360,28 @@ describe "suspending" do
         screen.type("\r")
         screen.wait_report("ended")
       end
+    end
+  end
+
+  it "takes the title and progress back meanwhile, and at the end" do
+    Screen.open("status", job: true) do |screen|
+      title = "#{TUIUtil::Status::SAVE_TITLE}\e]2;app\e\\"
+      screen.wait_written(title)
+      screen.wait_written("\e]9;4;1;40\e\\")
+      screen.type("z")
+      screen.wait_report("stopped")
+      screen.wait_written(TUIUtil::Status::RESTORE_TITLE)
+      screen.wait_written(TUIUtil::Status::CLEAR_PROGRESS)
+      screen.type("\r")
+      screen.wait_written(title, 2)
+      screen.wait_written("\e]9;4;1;40\e\\", 2)
+      screen.wait_raw(true)
+      screen.type("q")
+      screen.wait_report("done")
+      screen.wait_written(TUIUtil::Status::RESTORE_TITLE, 2)
+      screen.wait_written(TUIUtil::Status::CLEAR_PROGRESS, 2)
+      screen.type("\r")
+      screen.wait_report("ended")
     end
   end
 

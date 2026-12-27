@@ -150,6 +150,45 @@ describe TUIUtil::Divider do
   end
 end
 
+private class Tock < TUIUtil::Timer::TickMsg
+end
+
+describe TUIUtil::Timer do
+  it "fires once for its last start" do
+    timer = TUIUtil::Timer.new
+    first = timer.start(1.millisecond).call || fail "no tick"
+    last = timer.start(1.millisecond).call || fail "no tick"
+    timer.handle(first).ignored?.should be_true
+    timer.running?.should be_true
+    timer.handle(last).fired?.should be_true
+    timer.running?.should be_false
+    timer.handle(last).ignored?.should be_true
+  end
+
+  it "ignores ticks of other timers and those after a stop" do
+    timer = TUIUtil::Timer.new
+    msg = timer.start(1.millisecond).call || fail "no tick"
+    other = TUIUtil::Timer.new
+    other.start(1.millisecond)
+    other.handle(msg).ignored?.should be_true
+    timer.stop
+    timer.handle(msg).ignored?.should be_true
+  end
+
+  it "sends the class of message it is given" do
+    timer = TUIUtil::Timer.new
+    msg = timer.start(1.millisecond, Tock).call
+    msg.should be_a Tock
+    timer.handle(msg.as(TUIUtil::Msg)).fired?.should be_true
+  end
+
+  it "keeps the ticks of behaviours apart" do
+    msg = TUIUtil::Blink.new(speed: 1.millisecond).focus.try(&.call)
+    msg.should be_a TUIUtil::Blink::TickMsg
+    msg.should_not be_a TUIUtil::EdgeScroll::TickMsg
+  end
+end
+
 describe TUIUtil::Blink do
   it "switches the cursor on its own ticks only" do
     blink = TUIUtil::Blink.new(speed: 1.millisecond)
