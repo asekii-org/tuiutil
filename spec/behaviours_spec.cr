@@ -100,6 +100,29 @@ describe TUIUtil::Drag do
     drag.handle(moved(2, button: Button::Left), nil).ignored?.should be_true
   end
 
+  it "tells what the pointer is over" do
+    drag = TUIUtil::Drag(Symbol).new
+    drag.handle(down(1), :card)
+    drag.over.should be_nil
+    drag.handle(moved(2, button: Button::Left), :list)
+    drag.over.should eq :list
+    drag.handle(moved(3, button: Button::Left), nil)
+    drag.over.should be_nil
+    drag.handle(up(4), :bin).dropped?.should be_true
+    drag.over.should eq :bin
+    drag.source.should eq :card
+    drag.handle(down(1), :card)
+    drag.over.should be_nil
+  end
+
+  it "forgets what the pointer is over when cancelled" do
+    drag = TUIUtil::Drag(Symbol).new
+    drag.handle(down(1), :card)
+    drag.handle(moved(2, button: Button::Left), :list)
+    drag.cancel.should be_true
+    drag.over.should be_nil
+  end
+
   it "cancels when the release got lost" do
     drag = TUIUtil::Drag(Symbol).new
     drag.handle(down(1), :divider)

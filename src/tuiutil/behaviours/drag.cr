@@ -18,6 +18,8 @@ module TUIUtil
 
     # The target the button went down on; it stays readable after the drop.
     getter source : T? = nil
+    # The target under the pointer during a drag, nil over none; it stays readable after the drop.
+    getter over : T? = nil
     # The column and row where the button went down.
     getter origin : {Int32, Int32} = {0, 0}
     # The column and row the pointer was last seen at.
@@ -27,11 +29,11 @@ module TUIUtil
 
     @held = false
 
-    # Updates the drag for *msg*; *target* is what is under the pointer, nil for nothing to drag.
+    # Updates the drag for *msg*; *target* is what is under the pointer, nil for nothing.
     def handle(msg : MouseMsg, target : T?) : Result
       return Result::Ignored if msg.wheel?
-      return move(msg) if msg.motion?
-      return release(msg) if msg.release?
+      return move(msg, target) if msg.motion?
+      return release(msg, target) if msg.release?
       cancelled = cancel
       if msg.button.left? && !target.nil?
         @held = true
@@ -45,6 +47,7 @@ module TUIUtil
     def cancel : Bool
       was = @dragging
       @held = @dragging = false
+      @over = nil
       was
     end
 
@@ -53,21 +56,23 @@ module TUIUtil
       {@position[0] - @origin[0], @position[1] - @origin[1]}
     end
 
-    private def move(msg : MouseMsg) : Result
+    private def move(msg : MouseMsg, target : T?) : Result
       return Result::Ignored unless @held
       # The release got lost, for example outside the window.
       return cancel ? Result::Cancelled : Result::Ignored unless msg.button.left?
       position = {msg.x, msg.y}
       return Result::Ignored if position == @position
       @position = position
+      @over = target
       return Result::Moved if @dragging
       @dragging = true
       Result::Started
     end
 
-    private def release(msg : MouseMsg) : Result
+    private def release(msg : MouseMsg, target : T?) : Result
       return Result::Ignored unless cancel
       @position = {msg.x, msg.y}
+      @over = target
       Result::Dropped
     end
   end
