@@ -19,7 +19,8 @@ Input reaches `Model#update` as messages.
 
 Mouse messages need `mouse: true`, and focus messages `focus: true`, on the
 [program](program.md#inline-and-full-screen). `ColorsMsg` needs
-[`colors: true`](program.md#asking-the-terminal).
+[`colors: true`](program.md#asking-the-terminal). To let users paste images, see
+[Clipboard](clipboard.md#pasting-images).
 
 ## Key names
 

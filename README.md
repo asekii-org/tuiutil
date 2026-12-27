@@ -55,7 +55,7 @@ TUIUtil::Program.new(Picker.new(["one", "two", "three"])).run
 - [Behaviours](guides/behaviours.md): focus, selection, scrolling, drags, undo
 - [Layout](guides/layout.md): sizes, resizing, fitting views
 - [Style and themes](guides/style.md): styles, color roles, focus and drop rings
-- [Clipboard](guides/clipboard.md): copy and paste
+- [Clipboard](guides/clipboard.md): copy and paste text, images and other data
 - [Drag and drop](guides/drag-and-drop.md): drags to and from other windows
 - [Testing](guides/testing.md): run models in specs, read the screen
 - [Internals](guides/internals.md): source layout and design, for contributors
