@@ -10,20 +10,22 @@ For people and agents who change tuiutil itself.
 
 ## Source
 
-| Path                         | Holds                                          |
-|------------------------------|------------------------------------------------|
-| `src/tuiutil/program.cr`     | loop, messages, commands, hooks, `Host`        |
-| `src/tuiutil/renderer.cr`    | drawing, line diff                             |
-| `src/tuiutil/text_cursor.cr` | place, shape and color of the cursor           |
-| `src/tuiutil/key*.cr`        | input parser, keys, key map                    |
-| `src/tuiutil/ansi/`          | scanner, SGR, color profiles, text width       |
-| `src/tuiutil/term/`          | raw mode, size, `Session`, `Status`, `Queries` |
-| `src/tuiutil/clipboard.cr`   | clipboard programs and OSC 52                  |
-| `src/tuiutil/drag_drop.cr`   | desktop drags, OSC 72                          |
-| `src/tuiutil/layout.cr`      | `Rect`, `Size`, `Axis`, `Layout`               |
-| `src/tuiutil/behaviours/`    | one behaviour per file                         |
-| `src/tuiutil/style/`         | opt-in look, loaded by `tuiutil/style`         |
-| `src/tuiutil/spec.cr`        | opt-in `Test`, loaded by `tuiutil/spec`        |
+| Path                                 | Holds                                            |
+|--------------------------------------|--------------------------------------------------|
+| `src/tuiutil/program/`               | messages, commands, `Model`, `Host`, loop, hooks |
+| `src/tuiutil/program/renderer.cr`    | drawing, line diff                               |
+| `src/tuiutil/program/text_cursor.cr` | place, shape and color of the cursor             |
+| `src/tuiutil/input/`                 | keys, input parser, key map                      |
+| `src/tuiutil/ansi/`                  | scanner, SGR, color profiles, text width         |
+| `src/tuiutil/term/`                  | raw mode, size, `Session`, `Status`, `Queries`   |
+| `src/tuiutil/term/clipboard.cr`      | clipboard programs and OSC 52                    |
+| `src/tuiutil/term/drag_drop/`        | desktop drags, OSC 72                            |
+| `src/tuiutil/layout.cr`              | `Rect`, `Size`, `Axis`, `Layout`                 |
+| `src/tuiutil/behaviours/`            | one behaviour per file, click helpers            |
+| `src/tuiutil/style/`                 | opt-in look, loaded by `tuiutil/style`           |
+| `src/tuiutil/spec.cr`                | opt-in `Test`, loaded by `tuiutil/spec`          |
+
+`src/tuiutil.cr` loads messages first, since other files derive theirs from `Msg` and `PointerMsg`, then `Model`.
 
 ## Program
 
