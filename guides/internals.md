@@ -73,9 +73,8 @@ vtutil's emulator.
 
 ## Dependents
 
-calamus and conchula include `TUIUtil` in their `TUI` modules
-(`src/calamus/tui.cr`, `src/conchula/tui/core.cr`), so a new name can hide one of
-theirs. `src/conchula/style.cr` aliases the style types.
+calamus includes `TUIUtil` in its `TUI` module (`src/calamus/tui.cr`), so a new
+name can hide one of its own. `src/calamus/style.cr` aliases the style types.
 
 `shard.override.yml`, which is not in git, points dependencies at local
 checkouts.
