@@ -48,7 +48,7 @@ module TUIUtil
     # Returns the map *entries* describe.
     #
     # Raises `TUIUtil::Error` when an entry has no `=` or names no key.
-    def self.parse(entries : Enumerable(String)) : KeyMap
+    def self.parse(entries : Enumerable(String)) : self
       map = new
       entries.each { |entry| map.add(entry) }
       map
