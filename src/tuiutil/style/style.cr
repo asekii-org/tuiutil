@@ -722,18 +722,45 @@ module TUIUtil
     box_width = pane.max_of? { |l| Ansi.width(l) } || 0
     x = Math.max(0, (width - box_width) // 2)
     y = Math.max(0, (Math.max(height, lines.size) - pane.size) // 2)
-    pane.each_with_index do |row, i|
-      n = y + i
+    draw_over(lines, pane, box_width, x, y)
+  end
+
+  # Returns *base* with *box* drawn over it from column *x* and row *y*, which count from 0.
+  #
+  # What lies left of or above *base* is cut. Elsewhere *base* grows to hold the box.
+  def self.overlay(base : String, box : String, *, x : Int32, y : Int32) : String
+    pane = box.split('\n')
+    draw_over(base.split('\n'), pane, pane.max_of { |l| Ansi.width(l) }, x, y)
+  end
+
+  private def self.draw_over(lines : Array(String), pane : Array(String), box_width : Int32, x : Int32,
+                             y : Int32) : String
+    from = Math.max(0, x)
+    to = x + box_width
+    return lines.join('\n') if to <= from
+    pane.each_with_index(y) do |row, n|
+      next if n < 0
       while lines.size <= n
         lines << ""
       end
       line = lines[n]
-      left = Ansi.truncate(line, x)
-      left += " " * (x - Ansi.width(left))
-      right = Ansi.width(line) > x + box_width ? Ansi.truncate_left(line, x + box_width) : ""
-      lines[n] = "#{left}\e[m#{row}#{" " * (box_width - Ansi.width(row))}\e[m#{right}"
+      left = Ansi.truncate(line, from)
+      left += " " * (from - Ansi.width(left))
+      row = after(row, from - x)
+      lines[n] = "#{left}\e[m#{row}#{" " * (to - from - Ansi.width(row))}\e[m#{after(line, to)}"
     end
     lines.join('\n')
+  end
+
+  # Returns *line* without its first *n* cells. A wide character cut in half becomes a blank, so that what follows
+  # stays in its column.
+  private def self.after(line : String, n : Int32) : String
+    width = Ansi.width(line) - n
+    return "" if width <= 0
+    rest = Ansi.truncate_left(line, n)
+    return rest if Ansi.width(rest) == width
+    rest = Ansi.truncate_left(line, n + 1, " ")
+    Ansi.width(rest) == 0 ? "#{rest} " : rest
   end
 
   # Returns *columns* of rows side by side, *gap* columns apart.
