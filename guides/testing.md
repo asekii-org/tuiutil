@@ -24,6 +24,7 @@ end
 | Method                           | Sends                                                |
 |----------------------------------|------------------------------------------------------|
 | `press("ctrl+s", "g g")`         | keys, named as in [key bindings](input.md#key-names) |
+| `hold("space")`, `release`       | a key that stays down, and its release               |
 | `type("hello\n")`                | the characters of a text                             |
 | `paste(text)`                    | a paste                                              |
 | `click(x, y)`, `click("text")`   | a click on a cell, or on text the screen shows       |

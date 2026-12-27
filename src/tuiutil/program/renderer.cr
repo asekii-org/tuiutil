@@ -17,6 +17,8 @@ module TUIUtil
     # The kitty keyboard protocol, with keys that tell esc, alt and ctrl apart and with the shifted character.
     KITTY_ON  = "\e[>5u"
     KITTY_OFF = "\e[<u"
+    # The same with releases, modifier keys and the text of every key.
+    KITTY_EVENTS_ON = "\e[>31u"
     # xterm's modifyOtherKeys, for terminals without the kitty protocol.
     MODIFY_ON  = "\e[>4;1m"
     MODIFY_OFF = "\e[>4m"
@@ -45,38 +47,62 @@ module TUIUtil
     # The shape and colour the terminal's cursor has now.
     @cursor_shape = TextCursor::Shape::Default
     @cursor_color : Color? = nil
+    # Whether the better key reports are on. Turning them off twice would take the flags of the shell.
+    @keys_live = false
 
     getter? alt_screen : Bool
     # The most rows an inline frame takes; it loses lines at the top beyond that.
     getter max_height : Int32?
 
     def initialize(@io : IO::FileDescriptor, *, @alt_screen : Bool = false, @max_height : Int32? = nil,
-                   term : String? = ENV["TERM"]?)
+                   key_events : Bool = false, term : String? = ENV["TERM"]?)
       @profile = Ansi::Profile.detect(@io, ENV.to_h)
-      @keys_on, @keys_off = Renderer.keyboard(term)
+      @keys_on, @keys_off = Renderer.keyboard(term, key_events)
       @sync = !@keys_on.empty?
     end
 
     # Returns the sequences that turn the better key reports on and off for the terminal named *term*.
     #
     # Terminals that do not know them ignore the kitty ones. modifyOtherKeys goes only to terminals that take
-    # xterm's sequences, since others read it as underlined bold.
+    # xterm's sequences, since others read it as underlined bold. *events* asks for releases and modifier keys too.
     # :nodoc:
-    def self.keyboard(term : String?) : {String, String}
+    def self.keyboard(term : String?, events : Bool = false) : {String, String}
       return {"", ""} if term.nil? || term.in?("dumb", "linux") || term.starts_with?("vt")
+      kitty_on = events ? KITTY_EVENTS_ON : KITTY_ON
       if term.starts_with?("xterm") || term.starts_with?("tmux") || term.starts_with?("screen") ||
          term.starts_with?("foot")
-        {KITTY_ON + MODIFY_ON, MODIFY_OFF + KITTY_OFF}
+        {kitty_on + MODIFY_ON, MODIFY_OFF + KITTY_OFF}
       else
-        {KITTY_ON, KITTY_OFF}
+        {kitty_on, KITTY_OFF}
       end
     end
 
     # Hides the cursor and turns on bracketed paste, the better key reports (and the alternate screen when asked).
     def start : Nil
       @io << ALT_SCREEN << CURSOR_HOME if @alt_screen
-      @io << HIDE_CURSOR << PASTE_ON << @keys_on
+      @io << HIDE_CURSOR << PASTE_ON
+      keys_on
       @io.flush
+    end
+
+    # Returns whether the terminal may know the better key reports.
+    # :nodoc:
+    def keys? : Bool
+      !@keys_on.empty?
+    end
+
+    private def keys_on : Nil
+      @io << @keys_on
+      @keys_live = true
+    end
+
+    # Turns the better key reports off and returns whether they were on.
+    # :nodoc:
+    def keys_off : Bool
+      return false unless @keys_live
+      @io << @keys_off
+      @keys_live = false
+      true
     end
 
     # Draws *view*, replacing the previous frame, and shows *cursor* on it. Lines that stay the same are not written
@@ -150,14 +176,15 @@ module TUIUtil
     def alt_screen=(on : Bool) : Bool
       return on if on == @alt_screen
       # kitty keeps the key flags of each screen apart.
-      @io << @keys_off
+      keys_off
       if on
         @io << String.build { |io| clear(io) } << ALT_SCREEN << CURSOR_HOME
       else
         @io << MAIN_SCREEN
       end
       @alt_screen = on
-      @io << @keys_on << HIDE_CURSOR
+      keys_on
+      @io << HIDE_CURSOR
       @lines = [] of String
       @dropped = 0
       @spot = nil
@@ -176,7 +203,7 @@ module TUIUtil
     # Draws the last frame *view*, restores the cursor and leaves the cursor below the output.
     def stop(view : String) : Nil
       # kitty keeps the key flags of each screen apart, so they go off on the screen they went on.
-      @io << @keys_off
+      keys_off
       if @alt_screen
         @io << MAIN_SCREEN
         flush_above

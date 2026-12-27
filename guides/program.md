@@ -105,6 +105,7 @@ corner of the view.
 | `drag_out: true`        | offers [drags](drag-and-drop.md) to other windows                     |
 | `colors: true`          | sends the terminal's [colors](#asking-the-terminal)                   |
 | `pastes:`               | takes [pastes](clipboard.md#pasting-images) of images and other types |
+| `key_events: true`      | reports [releases, repeats and modifier keys](input.md#key-events)    |
 | `key_map:`              | [remaps keys](input.md#remapping-keys)                                |
 
 `drag` and `hover` need `mouse`.

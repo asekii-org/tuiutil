@@ -27,6 +27,10 @@ reads the terminal: pass it messages, look at the result, and draw its state.
 | `Typeahead`     | filters a list or jumps in it by typed characters            |
 | `Fuzzy`         | finds and ranks labels that roughly match a query            |
 | `Keys`          | binds keys to actions, see [Input](input.md#binding-keys)    |
+| `HeldKeys`      | knows which keys are down, see [Input](input.md#key-events)  |
+| `KeyHold`       | tells a tap of a key from holding it                         |
+| `KeyCounter`    | counts quick presses of one key                              |
+| `ModifierTap`   | tells when a modifier key is tapped alone                    |
 | `History`       | keeps states for undo and redo                               |
 
 `handle` returns an enum, which is `Ignored` when the message was not for the
@@ -39,9 +43,11 @@ behaviour. `Keys#handle` returns the action instead.
 | `Press`                                          | `mouse: true`                |
 | `Drag`, `Divider`, `TextSelection`, `EdgeScroll` | `mouse: true`, `drag: true`  |
 | `Hover`                                          | `mouse: true`, `hover: true` |
+| `HeldKeys`, `KeyHold`, `ModifierTap`             | `key_events: true`           |
 
-`EdgeScroll`, `Blink` and `Timer` run on ticks: return their commands from your
-model and pass every message to their `update`, or `handle` for `Timer`.
+`EdgeScroll`, `Blink`, `KeyHold` and `Timer` run on ticks: return their commands
+from your model and pass every message to their `update`, or `handle` for
+`Timer`.
 
 ## Mouse targets
 

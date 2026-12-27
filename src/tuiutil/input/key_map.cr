@@ -74,14 +74,21 @@ module TUIUtil
       end
 
       def update(msg : Msg) : Cmd?
-        return @model.update(msg) unless msg.is_a?(KeyMsg) && (keys = @map[msg.key]?)
+        return @model.update(msg) unless msg.is_a?(KeyMsg | KeyReleaseMsg) && (keys = @map[msg.key]?)
         cmds = [] of Cmd?
         keys.each do |key|
-          cmd = @model.update(KeyMsg.new(key))
+          cmd = @model.update(remap(msg, key))
           return cmd if cmd == QUIT || cmd == INTERRUPT
           cmds << cmd
         end
         TUIUtil.batch(cmds)
+      end
+
+      private def remap(msg : KeyMsg | KeyReleaseMsg, key : Key) : Msg
+        case msg
+        in KeyMsg        then KeyMsg.new(key, repeat: msg.repeat?, release_follows: msg.release_follows?)
+        in KeyReleaseMsg then KeyReleaseMsg.new(key)
+        end
       end
     end
   end

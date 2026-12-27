@@ -12,6 +12,8 @@ module TUIUtil
   class Session
     FOCUS_ON  = "\e[?1004h"
     FOCUS_OFF = "\e[?1004l"
+    # Asks which reports of the kitty keyboard protocol are on.
+    private ASK_KEYS = "\e[?u"
 
     getter renderer : Renderer
     # The terminal's side of drags to and from other windows.
@@ -28,17 +30,21 @@ module TUIUtil
     # :nodoc:
     getter cooked = 0
     getter? started = false
+    # :nodoc:
+    getter? key_events : Bool
 
     # *mouse* reports presses and the wheel, *drag* adds moves with a button held, *hover* all moves; both need
     # *mouse*. *focus* reports a `FocusMsg` when the terminal gains or loses focus. *drops* takes
     # drags from other windows and *drag_out* lets the user drag things to them; see `DragDrop`. *colors* reports the
     # terminal's colors as a `ColorsMsg`, at start and when they change. *pastes* lists the MIME types that can be pasted
-    # besides text; see `Program.new`. *max_height* limits the rows of an inline frame.
+    # besides text; see `Program.new`. *key_events* reports releases and modifier keys.
+    # *max_height* limits the rows of an inline frame.
     def initialize(@output : IO::FileDescriptor = STDERR, *, alt_screen : Bool = false, @input : Bool = true,
                    @mouse : Bool = false, @drag : Bool = false, @hover : Bool = false, @focus : Bool = false,
                    drops : Bool = false, drag_out : Bool = false, colors : Bool = false,
-                   pastes : Array(String) = [] of String, max_height : Int32? = nil)
-      @renderer = Renderer.new(@output, alt_screen: alt_screen, max_height: max_height)
+                   pastes : Array(String) = [] of String, @key_events : Bool = false,
+                   max_height : Int32? = nil)
+      @renderer = Renderer.new(@output, alt_screen: alt_screen, max_height: max_height, key_events: @key_events)
       @drag_drop = DragDrop::Client.new(@output, drops: drops, drag_out: drag_out)
       @queries = Queries.new(@output, colors: colors)
       @clipboard = Clipboard::Client.new(@output, @queries, pastes: pastes)
@@ -93,6 +99,7 @@ module TUIUtil
       return unless @started
       @started = false
       report(false)
+      quiet_keys
       drain
       @renderer.stop(view)
     ensure
@@ -111,6 +118,7 @@ module TUIUtil
       parser = InputParser.new
       parser.expect_drag_drop = @drag_drop.enabled?
       parser.expect_replies = true
+      parser.key_events = @key_events
       Program.read_input(tty, parser, @cooked) do |msgs|
         msgs.each do |msg|
           msg = msg.is_a?(Queries::Reply) ? @queries.receive(msg) : exchange(msg)
@@ -122,6 +130,14 @@ module TUIUtil
         end
         @started
       end
+    end
+
+    # Ends the reports of releases before the terminal changes hands. The question tells when the last one has arrived,
+    # as that of the key that ended the program can still be on its way.
+    # :nodoc:
+    def quiet_keys : Nil
+      return unless @key_events && @tty && @renderer.keys? && @renderer.keys_off
+      @queries.ask("") { }
     end
 
     # Handles what concerns only drags, the clipboard or notifications, and returns what the model should hear. `#take`
@@ -206,6 +222,8 @@ module TUIUtil
       on ? @clipboard.announce : @clipboard.withdraw
       on ? @notifications.announce : @notifications.recall
       on ? @queries.announce : @queries.withdraw
+      # The parser reads the answer.
+      @queries.ask(ASK_KEYS) { } if on && @key_events && @renderer.keys?
       @output.flush
     end
   end

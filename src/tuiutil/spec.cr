@@ -77,10 +77,26 @@ module TUIUtil
     # test.press("ctrl+s", "g g")
     # ```
     def press(*names : String) : Nil
-      keys = names.to_a.flat_map(&.split).map do |name|
-        Key.parse(name) || raise ArgumentError.new("unknown key #{name.inspect}")
+      parse(names).each { |key| send(KeyMsg.new(key)) }
+    end
+
+    # Presses keys, named as in `#press`, and keeps them down, as in a program with `key_events: true`. Each then
+    # repeats *repeats* times.
+    #
+    # ```
+    # test.hold("space")
+    # test.release("space")
+    # ```
+    def hold(*names : String, repeats : Int32 = 0) : Nil
+      parse(names).each do |key|
+        send(KeyMsg.new(key, release_follows: true))
+        repeats.times { send(KeyMsg.new(key, repeat: true, release_follows: true)) }
       end
-      keys.each { |key| send(KeyMsg.new(key)) }
+    end
+
+    # Lets go of keys that `#hold` pressed.
+    def release(*names : String) : Nil
+      parse(names).each { |key| send(KeyReleaseMsg.new(key)) }
     end
 
     # Types *text* character by character; a newline is the enter key and a tab the tab key.
@@ -212,6 +228,12 @@ module TUIUtil
           send(msg)
         when timeout(left)
         end
+      end
+    end
+
+    private def parse(names : Enumerable(String)) : Array(Key)
+      names.to_a.flat_map(&.split).map do |name|
+        Key.parse(name) || raise ArgumentError.new("unknown key #{name.inspect}")
       end
     end
 

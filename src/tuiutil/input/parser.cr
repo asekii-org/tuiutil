@@ -57,6 +57,27 @@ module TUIUtil
       h
     end
 
+    # Modifier keys of the kitty keyboard protocol: the modifier and whether it is the right one. Hyper and meta go by
+    # the names `Key` gives them.
+    private MODIFIER_KEYS = begin
+      h = {} of Int32 => {ModifierMsg::Modifier, Bool}
+      {ModifierMsg::Modifier::Shift, ModifierMsg::Modifier::Ctrl, ModifierMsg::Modifier::Alt,
+       ModifierMsg::Modifier::Super, ModifierMsg::Modifier::Super, ModifierMsg::Modifier::Alt}.each_with_index do |modifier, i|
+        h[57441 + i] = {modifier, false}
+        h[57447 + i] = {modifier, true}
+      end
+      h
+    end
+
+    # The kitty protocol's flags for releases and for text keys as escape codes; text keys have releases with both.
+    private RELEASE_FLAGS = 2 | 8
+
+    private enum KeyEvent
+      Press   = 1
+      Repeat  = 2
+      Release = 3
+    end
+
     # Modifier bits of `CSI … ; mods` once 1 is taken off.
     MOD_SHIFT =  1
     MOD_ALT   =  2
@@ -76,6 +97,15 @@ module TUIUtil
     @paste : IO::Memory? = nil
     # The clipboard, drag or color reply read so far, without its introducer.
     @reply : IO::Memory? = nil
+    # The keys that are down, by their number or name in the protocol. A release does not tell the text, and its
+    # modifiers can differ from those of the press.
+    @down = {} of Int32 | String => Key
+    # Whether the terminal said that it reports releases.
+    @releases = false
+
+    # Whether releases and modifier keys make messages. Otherwise they are dropped.
+    # :nodoc:
+    property? key_events : Bool = false
 
     # Whether the next `ESC[row;colR` answers a cursor query. Otherwise it is F3 with modifiers, which some
     # terminals send in the same form.
@@ -394,6 +424,10 @@ module TUIUtil
         msgs << Queries::Reply.new(params + final)
         return len
       end
+      if @key_events && params.starts_with?('?') && final == 'u'
+        @releases = (params[1..].to_i? || 0) & RELEASE_FLAGS == RELEASE_FLAGS
+        return len
+      end
       return len if params.starts_with?('<') || params.starts_with?('?') || params.starts_with?('>') ||
                     params.starts_with?('=')
 
@@ -410,7 +444,7 @@ module TUIUtil
 
       parts = params.split(';')
       if final == 'u'
-        kitty(parts).try { |key| msgs << KeyMsg.new(key) }
+        kitty(parts, msgs)
         return len
       end
       if final == '~' && parts[0] == "27" && parts.size >= 3
@@ -420,7 +454,7 @@ module TUIUtil
         return len
       end
 
-      mods = (parts[1]?.try(&.split(':').first.to_i?) || 1) - 1
+      mods, event = modifiers(parts)
       name = case final
              when '~', '$', '^', '@'
                mods |= MOD_SHIFT if final.in?('$', '@')
@@ -437,7 +471,7 @@ module TUIUtil
                  CSI_FINALS[final]?
                end
              end
-      msgs << KeyMsg.new(InputParser.key(name, mods)) if name
+      key_event(name, InputParser.key(name, mods), event, msgs) if name
       len
     end
 
@@ -454,21 +488,58 @@ module TUIUtil
       4
     end
 
-    # Returns the key of a kitty keyboard protocol report, `CSI code[:shifted[:base]] ; mods[:event] ; text u`,
-    # or nil for releases and keys without a name.
-    private def kitty(parts : Array(String)) : Key?
-      codes = parts[0].split(':')
-      code = codes[0].to_i? || return nil
-      shifted = codes[1]?.try(&.to_i?) || 0
+    # Reads the field `mods[:event]` of a key report.
+    private def modifiers(parts : Array(String)) : {Int32, KeyEvent}
       fields = parts[1]?.try(&.split(':'))
       mods = (fields.try(&.[0]?).try(&.to_i?) || 1) - 1
-      return nil if fields.try(&.[1]?) == "3"
+      event = fields.try(&.[1]?).try(&.to_i?).try { |value| KeyEvent.from_value?(value) } || KeyEvent::Press
+      {mods, event}
+    end
+
+    # Reads a kitty keyboard protocol report, `CSI code[:shifted[:base]] ; mods[:event] ; text u`. Keys without a name
+    # make no message.
+    private def kitty(parts : Array(String), msgs : Array(Msg)) : Nil
+      codes = parts[0].split(':')
+      number = code = codes[0].to_i? || return
+      mods, event = modifiers(parts)
+      return modifier_event(number, event, msgs) if MODIFIER_KEYS.has_key?(number)
+      text = parts[2]?.try { |field| typed(field) } || ""
+      if mods & COMMAND_MODS == 0 && !text.empty? && !KITTY_KEYS.has_key?(code)
+        # An input method can type several characters at once, with no key to let go.
+        return text.each_char { |char| msgs << KeyMsg.new(Key.char(char)) } if code == 0 || text.size > 1
+        return key_event(number, Key.char(text[0]), event, msgs)
+      end
+      shifted = codes[1]?.try(&.to_i?) || 0
       # On another layout, a command key goes by the key of the US layout in its place, so ctrl+c stays ctrl+c.
       if mods & COMMAND_MODS != 0 && code >= 0x80 && (base = codes[2]?.try(&.to_i?)) && 0x20 < base < 0x7f
         code = base
         shifted = 0
       end
-      InputParser.code_key(code, mods, shifted)
+      key_event(number, InputParser.code_key(code, mods, shifted), event, msgs)
+    end
+
+    # Returns the text in *field*, code points separated by colons.
+    private def typed(field : String) : String
+      String.build do |io|
+        field.split(':') { |code| code.to_i?.try { |value| io << value.chr if InputParser.text_code?(value) } }
+      end
+    end
+
+    # Adds the message for *event* of the key that the protocol calls *id*. A release without its press, as of the
+    # enter that started the program, makes none.
+    private def key_event(id : Int32 | String, key : Key?, event : KeyEvent, msgs : Array(Msg)) : Nil
+      if event.release?
+        @down.delete(id).try { |pressed| msgs << KeyReleaseMsg.new(pressed) }
+      elsif key
+        @down[id] = key if @key_events
+        msgs << KeyMsg.new(key, repeat: event.repeat?, release_follows: @releases)
+      end
+    end
+
+    private def modifier_event(number : Int32, event : KeyEvent, msgs : Array(Msg)) : Nil
+      return if !@key_events || event.repeat?
+      modifier, right = MODIFIER_KEYS[number]
+      msgs << ModifierMsg.new(modifier, release: event.release?, right: right)
     end
 
     # Returns the key for the named key *name* with the modifier bits *mods*.
@@ -512,7 +583,8 @@ module TUIUtil
     end
 
     # Returns whether *code* is a character that can be typed: no control character, surrogate or private use.
-    private def self.text_code?(code : Int32) : Bool
+    # :nodoc:
+    def self.text_code?(code : Int32) : Bool
       0x20 <= code <= 0x10ffff && code != 0x7f && !(0xd800..0xdfff).includes?(code) && !(0xe000..0xf8ff).includes?(code)
     end
   end
