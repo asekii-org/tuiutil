@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.8.0] - 2026-12-27
+
+### Added
+
+- draw messages that arrive together once
+- rank labels by a fuzzy match
+- page and mark ranges in a selection
+
 ## [0.7.0] - 2026-12-27
 
 ### Added
