@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.8.1] - 2026-12-27
+
+### Fixed
+
+- deps: raise vtutil to 0.2
+
 ## [0.8.0] - 2026-12-27
 
 ### Added
